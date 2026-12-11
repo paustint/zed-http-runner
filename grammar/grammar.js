@@ -214,7 +214,7 @@ module.exports = grammar({
     // curl command
 
     curl_command: $ => prec.right(seq(
-      field('command', alias(token(prec(PREC.keyword, /curl([ \t]+|\\\r?\n[ \t]+)/)), $.command_name)),
+      field('command', $.command_name),
       repeat(choice(
         field('option', $.option),
         field('argument', $.argument),
@@ -228,6 +228,15 @@ module.exports = grammar({
 
     // The whole shell word: `-H#x` and `-XPOST` are one option with an
     // attached value, as curl reads them.
+    // `curl ` or `curl\⏎` plus an indented next line (`curl\⏎url` would be
+    // the single word "curlurl" to a shell). Two tokens, so that inside a
+    // command a word `curl\⏎` is at least as long as this keyword.
+    command_name: _ => choice(
+      token(prec(PREC.keyword, /curl[ \t]+/)),
+      seq(token(prec(PREC.keyword, /curl\\\r?\n/)), token.immediate(/[ \t]+/)),
+    ),
+
+    // A word may hold a backslash-newline: the shell joins the lines.
     option: $ => prec.right(seq(
       token(prec(PREC.option, /--?[A-Za-z0-9][^\s'"\\;&|<>()\x60$]*/)),
       // `-H\⏎#x` is one shell word, as is `-H'x: y'`.
@@ -259,12 +268,12 @@ module.exports = grammar({
       alias($._immediate_raw_string, $.raw_string),
       alias($._immediate_ansi_c_string, $.ansi_c_string),
       alias($._immediate_string, $.string),
-      alias(token.immediate(prec(PREC.immediate, new RegExp(`([^${WORD_STOP}]|\\\\[^\\r\\n])+`))), $.word),
+      alias(token.immediate(prec(PREC.immediate, new RegExp(`([^${WORD_STOP}]|\\\\[^\\r\\n]|\\\\\\r?\\n)+`))), $.word),
       alias(token.immediate(/\$\{[^}\r\n]*\}?|\$\([^)\r\n]*\)?|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9#?*@!$-]|\x60[^\x60\r\n]*\x60?/), $.expansion),
       alias(token.immediate(prec(-1, '$')), $.word),
     ),
 
-    word: _ => token(prec(PREC.word, new RegExp(`([^${WORD_STOP}#]|\\\\[^\\r\\n])([^${WORD_STOP}]|\\\\[^\\r\\n])*`))),
+    word: _ => token(prec(PREC.word, new RegExp(`([^${WORD_STOP}#]|\\\\[^\\r\\n])([^${WORD_STOP}]|\\\\[^\\r\\n]|\\\\\\r?\\n)*`))),
 
     // $VAR, ${VAR}, $(cmd), `cmd`: highlighted so they stand out; never run.
     expansion: _ => token(/\$\{[^}\r\n]*\}?|\$\([^)\r\n]*\)?|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9#?*@!$-]|\x60[^\x60\r\n]*\x60?/),

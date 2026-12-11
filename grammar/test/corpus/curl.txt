@@ -450,8 +450,6 @@ curl http://x/4\
   (curl_command
     (command_name)
     (argument
-      (word)
-      (line_continuation)
       (word))
     (line_continuation)
     (option)
@@ -474,7 +472,6 @@ curl -H\
   (curl_command
     (command_name)
     (option
-      (line_continuation)
       (word))
     (line_continuation)
     (argument
