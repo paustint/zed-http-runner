@@ -382,12 +382,14 @@ export async function main(argv, env, io = {}) {
           saveBody: async (ext) => {
           if (flags.print) return null;
           const image = isViewableImage(ext, result.bodyHead);
-          // Only verified images and JSON keep their own extension. Anything
+          // Only verified images keep their own extension (not even JSON: a
+          // .json file starts Zed's JSON language server, which may fetch a
+          // server-chosen "$schema" URL). Anything
           // else ends in .http-response, which this extension's runnable-free
           // "HTTP Response" language claims: a language claiming the suffix
           // wins over Zed's first-line detection (`// go run` → Go, with ▶
           // buttons). (.txt would not: Plain Text is not matched by suffix.)
-          const keepsExtension = ext === 'json' || image;
+          const keepsExtension = image;
           const path = join(responseDir, keepsExtension ? `response-body.${ext}` : `response-body.${ext}.http-response`);
           // A saved body is byte-exact, so an editor directive in it would
           // pick its language in Zed (modelines, #!): don't save those.

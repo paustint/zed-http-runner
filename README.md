@@ -110,7 +110,7 @@ saved scratch file (for example `~/scratch.http`) open.
   changing a single number or string (big integer IDs survive), then
   highlighted. Bodies that are not text are saved next to the response file
   (`response-body.png`, `response-body.bin.http-response`, …: only real
-  images and JSON keep their own extension). Bodies over 2 MB are truncated in the tab and
+  images keep their own extension). Bodies over 2 MB are truncated in the tab and
   saved whole.
 - **Errors appear in the same tab:** connection failures, timeouts, and
   refused or invalid input.
@@ -595,6 +595,9 @@ in `test/`). The main ones:
 - **pass 12** (Claude): the `.txt` suffix from pass 11 did not block
   Zed's first-line detection (Plain Text is not matched by suffix in Zed);
   saved bodies now end in `.http-response`.
+- **pass 13** (Claude): a saved `.json` body would start Zed's JSON
+  language server, which may fetch a `$schema` URL the server chose; JSON
+  is saved as `.json.http-response` too.
 
 ## Layout
 
