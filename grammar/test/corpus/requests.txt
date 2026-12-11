@@ -513,7 +513,12 @@ Inline comment after a request line
 ========================================================================
 
 GET http://x/a # note
+Accept: */*
 https://x/b // note
+POST http://x/c HTTP/1.1 # create
+Content-Type: application/json
+
+{"a": 1}
 
 ---
 
@@ -521,9 +526,22 @@ https://x/b // note
   (request
     (request_line
       (method)
-      (url)))
-  (comment)
+      (url)
+      (comment))
+    (header
+      (header_name)
+      (value)))
   (request
     (request_line
-      (url)))
-  (comment))
+      (url)
+      (comment)))
+  (request
+    (request_line
+      (method)
+      (url)
+      (http_version)
+      (comment))
+    (header
+      (header_name)
+      (value))
+    (body)))

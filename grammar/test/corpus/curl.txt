@@ -182,8 +182,7 @@ curl -XPOST -sSL -H'X-A: 1' -m10 http://localhost:8080/
     (command_name)
     (option)
     (option)
-    (option)
-    (argument
+    (option
       (raw_string
         (string_content)))
     (option)
@@ -460,3 +459,23 @@ curl http://x/4\
       (raw_string
         (string_content)))
     (shell_operator)))
+
+========================================================================
+A continuation glued to an option continues the word
+========================================================================
+
+curl -H\
+#x \
+  http://x/1
+
+---
+
+(document
+  (curl_command
+    (command_name)
+    (option
+      (line_continuation)
+      (word))
+    (line_continuation)
+    (argument
+      (word))))

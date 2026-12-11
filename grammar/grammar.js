@@ -148,9 +148,12 @@ module.exports = grammar({
         field('method', $.method),
         field('url', $.url),
         optional(field('version', $.http_version)),
+        // `GET http://x # note`: a comment to the end of the line, and the
+        // headers below still belong to the request.
+        optional($.comment),
       ),
       // A bare URL means GET, as in REST Client.
-      field('url', alias($._bare_url, $.url)),
+      seq(field('url', alias($._bare_url, $.url)), optional($.comment)),
     )),
 
     // The trailing blank is part of the token so that a body line such as
@@ -215,7 +218,11 @@ module.exports = grammar({
 
     // The whole shell word: `-H#x` and `-XPOST` are one option with an
     // attached value, as curl reads them.
-    option: _ => token(prec(PREC.option, /--?[A-Za-z0-9][^\s'"\\;&|<>()\x60$]*/)),
+    option: $ => prec.right(seq(
+      token(prec(PREC.option, /--?[A-Za-z0-9][^\s'"\\;&|<>()\x60$]*/)),
+      // `-H\⏎#x` is one shell word, as is `-H'x: y'`.
+      repeat($._immediate_segment),
+    )),
 
     // Anything that would make a shell do more than run curl. The CLI
     // refuses commands containing these; the grammar only flags them.

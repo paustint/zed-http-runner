@@ -485,21 +485,50 @@
                     "type": "BLANK"
                   }
                 ]
+              },
+              {
+                "type": "CHOICE",
+                "members": [
+                  {
+                    "type": "SYMBOL",
+                    "name": "comment"
+                  },
+                  {
+                    "type": "BLANK"
+                  }
+                ]
               }
             ]
           },
           {
-            "type": "FIELD",
-            "name": "url",
-            "content": {
-              "type": "ALIAS",
-              "content": {
-                "type": "SYMBOL",
-                "name": "_bare_url"
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "FIELD",
+                "name": "url",
+                "content": {
+                  "type": "ALIAS",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "_bare_url"
+                  },
+                  "named": true,
+                  "value": "url"
+                }
               },
-              "named": true,
-              "value": "url"
-            }
+              {
+                "type": "CHOICE",
+                "members": [
+                  {
+                    "type": "SYMBOL",
+                    "name": "comment"
+                  },
+                  {
+                    "type": "BLANK"
+                  }
+                ]
+              }
+            ]
           }
         ]
       }
@@ -832,14 +861,30 @@
       }
     },
     "option": {
-      "type": "TOKEN",
+      "type": "PREC_RIGHT",
+      "value": 0,
       "content": {
-        "type": "PREC",
-        "value": 4,
-        "content": {
-          "type": "PATTERN",
-          "value": "--?[A-Za-z0-9][^\\s'\"\\\\;&|<>()\\x60$]*"
-        }
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "TOKEN",
+            "content": {
+              "type": "PREC",
+              "value": 4,
+              "content": {
+                "type": "PATTERN",
+                "value": "--?[A-Za-z0-9][^\\s'\"\\\\;&|<>()\\x60$]*"
+              }
+            }
+          },
+          {
+            "type": "REPEAT",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_immediate_segment"
+            }
+          }
+        ]
       }
     },
     "shell_operator": {
