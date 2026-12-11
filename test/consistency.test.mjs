@@ -89,6 +89,9 @@ const PIECES = [
   'POST http://x/n\n\n{\n  // c\nDELETE FROM t\n# y\nhttps://z\nHTTP/1.1 uses\ncurl http://x\n@a = b\n}\n',
   'curl http://x/o ### note\n',
   "curl http://x/p a$ $\"loc\" \\\n  # comment ends it\n",
+  "curl -H 'a: b'#x \\\n  http://x/q\n",
+  'curl -H#x \\\n  http://x/r\n',
+  'curl http://x/s `unclosed\n',
 ];
 
 function generated(count, seed = 1) {

@@ -215,7 +215,8 @@ shell):
   - talking to a local socket: `--unix-socket`, which could reach the Docker
     daemon;
   - sending your system credentials or running helpers: `--ntlm`,
-    `--negotiate`, `--ntlm-wb`, `--delegation`;
+    `--negotiate`, `--anyauth` (which can pick Negotiate/NTLM), `--ntlm-wb`,
+    `--delegation`, SOCKS proxies (which may use Kerberos);
   - extra lookups: `--doh-url`;
   - more transfers: `--next`, `-Z`.
 
@@ -329,7 +330,11 @@ shell):
 - A request text larger than the OS limit for one environment variable (about
   128 KB on Linux, about 1 MB in total on macOS) cannot be passed by Zed. For
   huge bodies, save the file and use the cursor-row fallback (`zed-http send
-  --file … --line …`).
+  --file … --line …`). The same limit applies to a single URL, header or curl
+  argument (refused with a clear message); plain-request bodies go to curl on
+  stdin and have no such limit.
+- `{{variables}}` resolve at most about 1 MB per substitution (protection
+  against variables that expand each other exponentially).
 - `$'…'` strings that decode to bytes which are not valid UTF-8 (`$'\xff'`)
   are refused, because they cannot be passed through as an argument.
 
@@ -372,6 +377,41 @@ npm, git, curl, a C compiler, Rust, and cmake; it downloads wasi-sdk 34.
 Not verified: anything inside the Zed GUI (see the checklist), and macOS
 itself. The scripts avoid GNU-only tools and bash 4 features, but have only run
 on Linux.
+
+## Reviews
+
+Besides my own review, two independent reviewers read the code with the
+threat model above, then tried to break it with concrete inputs: a
+fresh-context Claude agent and Gemini 4 Neon (via `agy`). Codex was not
+available on this machine. Every finding that held up was fixed and has a
+regression test (`review findings` / `review pass 2` / `review regressions`
+in `test/`). The main ones:
+
+- **pass 1:**
+  - local file reads through `-F 'x;headers=<file'`, client certificates and
+    CA files, `-z file`;
+  - `--unix-socket` (Docker daemon);
+  - Kerberos/NTLM (`--negotiate`, `--ntlm-wb`);
+  - a hostile server could put ▶ buttons into the response tab (hence the
+    separate "HTTP Response" language);
+  - bodies cut silently at `// comment` or `DELETE …` lines (hence bodies
+    run to `###`);
+  - grammar/CLI disagreements around `{{var}}@host` and bare URLs under a
+    request;
+  - `-m 0` disabling every timeout;
+  - curl prompting for a password on an invisible terminal;
+  - a stack overflow on long `$'…'` strings;
+  - unbounded memory for huge bodies or deeply nested JSON;
+  - bash 3.2 failing on `"$@"`.
+- **pass 2:**
+  - rewriting `-X HEAD` could shift option values into option positions,
+    getting around the allow-list. Options are now kept as whole entries;
+  - `--anyauth` and SOCKS proxies;
+  - `-b @file=x`;
+  - `-z` paths that JavaScript's `Date.parse` accepts;
+  - `#` glued to a word, and unclosed backticks (grammar/CLI disagreements);
+  - memoised, bounded variable expansion;
+  - UTF-8 cut at a truncation boundary.
 
 ## Layout
 

@@ -326,27 +326,33 @@ export function makeSubstituter(variables, { now = () => new Date(), random = Ma
     }
   };
 
-  const substitute = (text, depth = 0) =>
-    text.replace(VARIABLE_REF, (whole, expr) => {
+  // Each file variable is resolved once (memoised, including failures), and
+  // no single substitution may produce more than MAX_VALUE_LENGTH
+  // characters, so chains like @v2 = {{v1}}{{v1}}… cannot blow up.
+  const cache = new Map();
+  const substitute = (text, depth = 0) => {
+    let produced = 0;
+    return text.replace(VARIABLE_REF, (whole, expr) => {
+      let value;
       if (expr.startsWith('$')) {
-        const value = system(expr);
-        if (value === undefined) unresolved.add(expr);
-        return value ?? whole;
+        value = system(expr);
+      } else if (cache.has(expr)) {
+        value = cache.get(expr);
+      } else if (variables.has(expr) && !resolving.has(expr) && depth <= 20) {
+        resolving.add(expr);
+        value = substitute(variables.get(expr), depth + 1);
+        resolving.delete(expr);
+        if (value === null || value.length > MAX_VALUE_LENGTH) value = undefined;
+        cache.set(expr, value);
       }
-      if (!variables.has(expr) || resolving.has(expr) || depth > 20) {
-        unresolved.add(expr);
-        return whole;
-      }
-      resolving.add(expr);
-      const value = substitute(variables.get(expr), depth + 1);
-      resolving.delete(expr);
-      // Variables that expand each other can grow exponentially; stop early.
-      if (value.length > MAX_VALUE_LENGTH) {
+      if (value !== undefined) produced += value.length;
+      if (value === undefined || produced > MAX_VALUE_LENGTH) {
         unresolved.add(expr);
         return whole;
       }
       return value;
     });
+  };
 
   return { substitute: (text) => substitute(text), unresolved };
 }

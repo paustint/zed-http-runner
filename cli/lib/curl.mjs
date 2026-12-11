@@ -39,7 +39,7 @@ const TABLE = [
   // auth
   [['user'], 'u', true, 'pass'],
   [['proxy-user'], 'U', true, 'pass'],
-  [['basic', 'digest', 'anyauth', 'sasl-ir'], '', false, 'pass'],
+  [['basic', 'digest', 'sasl-ir'], '', false, 'pass'],
   [['oauth2-bearer', 'aws-sigv4', 'login-options', 'sasl-authzid'], '', true, 'pass'],
   [['disallow-username-in-url'], '', false, 'pass'],
   // redirects, timeouts, retries
@@ -65,9 +65,9 @@ const TABLE = [
   [['cert'], 'E', true, 'tlsfile'],
   [['pinnedpubkey', 'proxy-pinnedpubkey'], '', true, 'pinned'],
   // connection routing
-  [['proxy'], 'x', true, 'pass'],
-  [['preproxy', 'noproxy', 'socks4', 'socks4a', 'socks5', 'socks5-hostname', 'resolve', 'connect-to', 'interface', 'local-port', 'dns-servers', 'dns-interface', 'dns-ipv4-addr', 'dns-ipv6-addr', 'limit-rate', 'max-filesize', 'haproxy-clientip', 'ip-tos', 'vlan-priority'], '', true, 'pass'],
-  [['proxy-basic', 'proxy-digest', 'proxy-anyauth'], '', false, 'pass'],
+  [['proxy'], 'x', true, 'proxy'],
+  [['noproxy', 'resolve', 'connect-to', 'interface', 'local-port', 'dns-servers', 'dns-interface', 'dns-ipv4-addr', 'dns-ipv6-addr', 'limit-rate', 'max-filesize', 'haproxy-clientip', 'ip-tos', 'vlan-priority'], '', true, 'pass'],
+  [['proxy-basic', 'proxy-digest'], '', false, 'pass'],
   [['range'], 'r', true, 'pass'],
   [['time-cond'], 'z', true, 'timecond'],
   [['speed-limit'], 'Y', true, 'pass'],
@@ -90,8 +90,10 @@ const TABLE = [
   [['continue-at'], 'C', true, 'output'],
   [['proto', 'proto-redir', 'proto-default'], '', true, 'proto'],
   // refused
-  [['ntlm', 'ntlm-wb', 'negotiate', 'proxy-ntlm', 'proxy-negotiate', 'ssl-auto-client-cert'], '', false, 'reject:sends your system (Kerberos/NTLM/OS) credentials, or runs a helper program'],
+  [['ntlm', 'ntlm-wb', 'negotiate', 'proxy-ntlm', 'proxy-negotiate', 'ssl-auto-client-cert', 'anyauth', 'proxy-anyauth'], '', false, 'reject:sends your system (Kerberos/NTLM/OS) credentials, or runs a helper program'],
   [['delegation', 'service-name', 'proxy-service-name', 'socks5-gssapi-service'], '', true, 'reject:configures Kerberos credential use'],
+  // SOCKS5 proxies may authenticate with GSS-API (Kerberos) by default.
+  [['socks4', 'socks4a', 'socks5', 'socks5-hostname', 'preproxy'], '', true, 'reject:uses a SOCKS proxy (which may send Kerberos credentials)'],
   [['doh-url'], '', true, 'reject:sends an extra DNS request to another URL'],
   [['unix-socket', 'abstract-unix-socket'], '', true, 'reject:talks to a local socket (e.g. the Docker daemon)'],
   [['config'], 'K', true, 'reject:reads options from a file'],
@@ -119,6 +121,16 @@ for (const [longs, short, arg, policy] of TABLE) {
   if (short) BY_SHORT.set(short, { name: `-${short}`, arg, policy, long: `--${longs[0]}` });
 }
 
+const DATE_LIKE = new RegExp(
+  '^(' +
+    // Wed, 01 Jan 2025 00:00:00 GMT (RFC 1123/850-ish)
+    String.raw`([A-Za-z]{3,9},? )?\d{1,2}[ -][A-Za-z]{3}[ -]\d{2,4}( \d{2}:\d{2}(:\d{2})?)?( ?(GMT|UTC|[+-]\d{4}))?` +
+    '|' +
+    // 20250101 / 2025-01-01 [12:00:00]
+    String.raw`\d{4}-?\d{2}-?\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?( ?(GMT|UTC|Z|[+-]\d{2}:?\d{2}))?` +
+  ')$',
+);
+
 const FILE_READ_CHECKS = {
   data: (v) => v.startsWith('@'),
   urlencode: (v) => /^[^=@]*@/.test(v),
@@ -128,9 +140,11 @@ const FILE_READ_CHECKS = {
   tlsfile: () => true,
   pinned: (v) => !/^sha256\/\//.test(v),
   // curl reads the value as a date first, and as a file only if that fails.
-  timecond: (v) => Number.isNaN(Date.parse(v.replace(/^[-+=]/, ''))),
+  // Only unambiguous dates pass (JavaScript's Date.parse accepts "/tmp/x-1").
+  timecond: (v) => !DATE_LIKE.test(v.replace(/^[-+=]/, '')),
   header: (v) => v.startsWith('@'),
-  cookie: (v) => !v.includes('='),
+  // curl reads a file for "@path" (even with "=" in it) or for any value without "=".
+  cookie: (v) => v.startsWith('@') || !v.includes('='),
   upload: () => true,
 };
 
@@ -139,7 +153,9 @@ const FILE_READ_CHECKS = {
  * @param {{ allowFileReads?: boolean }} [options]
  */
 export function parseCurlArgs(words, options = {}) {
-  const args = [];
+  // Kept as whole {flag, value} entries until the end, so removing an option
+  // can never shift a value into an option's place.
+  const entries = [];
   const urls = [];
   const warnings = [];
   const errors = [];
@@ -189,6 +205,12 @@ export function parseCurlArgs(words, options = {}) {
       case 'get':
         get = !spec.negated;
         break;
+      case 'proxy':
+        if (/^socks/i.test(value ?? '')) {
+          errors.push(`curl option ${shown} ${truncate(value, 40)}: SOCKS proxies are not supported (they may send Kerberos credentials)`);
+          return;
+        }
+        break;
       case 'location':
         followsRedirects = !spec.negated;
         break;
@@ -217,8 +239,7 @@ export function parseCurlArgs(words, options = {}) {
         if (shown === '--data-raw') hasData = true;
         if (shown === '--form-string') hasForm = true;
     }
-    args.push(spec.canonical ?? shown);
-    if (spec.arg) args.push(value);
+    entries.push({ flag: spec.canonical ?? shown, value: spec.arg ? value : undefined, policy });
   };
 
   let i = 0;
@@ -293,11 +314,12 @@ export function parseCurlArgs(words, options = {}) {
   // `-X HEAD` makes curl wait for a body that never comes; send it as
   // --head (unless there is a body to send, where curl reports the conflict).
   let nobody = head;
-  if (method && method.toUpperCase() === 'HEAD' && !head && !hasData && !hasForm && !hasUpload) {
-    for (let k = args.length - 2; k >= 0; k--) {
-      if (args[k] === '-X' || args[k] === '--request') args.splice(k, 2);
+  const sendsBody = (hasData && !get) || hasForm || hasUpload;
+  if (method && method.toUpperCase() === 'HEAD' && !head && !sendsBody) {
+    for (let k = entries.length - 1; k >= 0; k--) {
+      if (entries[k].policy === 'method') entries.splice(k, 1);
     }
-    args.push('--head');
+    entries.push({ flag: '--head', policy: 'head' });
     nobody = true;
     method = null;
     warnings.push('sent -X HEAD as --head so curl does not wait for a body');
@@ -314,6 +336,7 @@ export function parseCurlArgs(words, options = {}) {
 
   // The URL goes last, as --url, so a value that starts with "-" can never be
   // read as an option.
+  const args = entries.flatMap((e) => (e.value === undefined ? [e.flag] : [e.flag, e.value]));
   if (urls.length === 1) args.push('--url', urls[0]);
 
   return {

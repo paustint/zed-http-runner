@@ -91,22 +91,26 @@ export function decodeBody(body, contentType, truncated = false) {
   const type = mediaTypeOf(contentType);
   if (BINARY_TYPE.test(type) && !TEXTUAL_TYPE.test(type)) return null; // svg+xml is text
   if (!TEXTUAL_TYPE.test(type) && body.subarray(0, 8192).includes(0)) return null;
-  let charset = charsetOf(contentType);
+  // Canonical name: "utf8", "UTF-8" and "unicode-1-1-utf-8" all become "utf-8".
+  let charset;
   try {
-    new TextDecoder(charset);
+    charset = new TextDecoder(charsetOf(contentType)).encoding;
   } catch {
     charset = 'utf-8';
   }
   let bytes = body;
   if (truncated && charset === 'utf-8') {
-    let end = body.length;
-    // Back up to the start of the last (possibly incomplete) character.
-    let k = end - 1;
-    while (k > 0 && end - k < 4 && (body[k] & 0xc0) === 0x80) k--;
-    if (body[k] >= 0xc0) end = k;
-    bytes = body.subarray(0, end);
+    // Drop a last character whose bytes were cut off (but not a complete one).
+    let lead = body.length - 1;
+    while (lead > 0 && body.length - lead < 4 && (body[lead] & 0xc0) === 0x80) lead--;
+    const b = body[lead];
+    // 0xf8 and above never start a character: leave them to fail decoding.
+    const need = b >= 0xf8 ? 1 : b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : b >= 0xc0 ? 2 : 1;
+    if (body.length - lead < need) bytes = body.subarray(0, lead);
   }
   try {
+    // Fatal for UTF-8 (invalid UTF-8 means binary); other charsets decode
+    // leniently when cut.
     return new TextDecoder(charset, { fatal: !truncated || charset === 'utf-8' }).decode(bytes);
   } catch {
     return null;
@@ -143,8 +147,7 @@ export async function renderResponse({ method, url, result, notes, now, maxDispl
 
   const contentType = meta?.contentType || headerValue(block?.headers ?? [], 'content-type') || '';
   const truncated = size > maxDisplayBytes;
-  const shown = truncated ? result.body.subarray(0, maxDisplayBytes + 3) : result.body;
-  let text = decodeBody(truncated ? shown.subarray(0, maxDisplayBytes) : shown, contentType, truncated);
+  let text = decodeBody(truncated ? result.body.subarray(0, maxDisplayBytes) : result.body, contentType, truncated);
   let bodyText;
   if (text === null) {
     const saved = await saveBody(extensionFor(contentType, false));

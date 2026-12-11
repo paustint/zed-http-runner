@@ -13,6 +13,8 @@ import { runCurl } from './run.mjs';
 import { scanCommand } from './shell.mjs';
 
 export const VERSION = '0.1.0';
+// Its own extension and language ("HTTP Response"): no ▶ buttons there.
+const RESPONSE_FILE = 'response.http-response';
 const MIN_NODE_MAJOR = 18;
 
 const USAGE = `zed-http ${VERSION}: send an HTTP request or curl command and open the response in Zed
@@ -23,15 +25,15 @@ Usage:
   zed-http --version | --help
 
 Where the request comes from (first that applies):
-  1. ZED_SELECTED_TEXT, if the selection contains a request
-  2. ZED_CUSTOM_request (the request whose gutter button was clicked)
+  1. ZED_CUSTOM_request (the request whose gutter button was clicked)
+  2. ZED_SELECTED_TEXT, if the selection contains a request
   3. --text / --stdin
   4. ZED_FILE + ZED_ROW, or --file + --line (1-based)
 
 Environment:
   ZED_HTTP_EDITOR            command that opens a file in Zed (default: zed, zeditor, ...)
   ZED_HTTP_OPEN              "always" (default) or "never" (just rewrite the response file)
-  ZED_HTTP_RESPONSE_DIR      where response.http is written
+  ZED_HTTP_RESPONSE_DIR      where response.http-response is written
   ZED_HTTP_CURL              curl executable (default: curl)
   ZED_HTTP_TIMEOUT           seconds before giving up (default 120; a curl -m wins)
   ZED_HTTP_ALLOW_FILE_READS  1 to allow curl -d @file, -F x=@file, -T, ...
@@ -229,7 +231,7 @@ function doctor(env, out) {
   const editor = resolveEditor(env, home);
   lines.push(`editor: ${editor ? [editor.command, ...editor.args].join(' ') : 'NOT FOUND (set ZED_HTTP_EDITOR)'}`);
   lines.push(`open response: ${env.ZED_HTTP_OPEN === 'never' ? 'never' : 'always'}`);
-  lines.push(`response file: ${join(defaultResponseDir(env, home), 'response.http')}`);
+  lines.push(`response file: ${join(defaultResponseDir(env, home), RESPONSE_FILE)}`);
   out(lines.join('\n'));
   return curlPath && editor && !nodeVersionProblem() ? 0 : 1;
 }
@@ -268,8 +270,7 @@ export async function main(argv, env, io = {}) {
   }
 
   const responseDir = defaultResponseDir(env, home);
-  // Its own extension and language ("HTTP Response"): no ▶ buttons there.
-  const responseFile = join(responseDir, 'response.http-response');
+  const responseFile = join(responseDir, RESPONSE_FILE);
   const maxDisplayBytes = Number(env.ZED_HTTP_MAX_DISPLAY_BYTES) > 0 ? Number(env.ZED_HTTP_MAX_DISPLAY_BYTES) : 2 * 1024 * 1024;
   const timeoutSeconds = Number(env.ZED_HTTP_TIMEOUT) > 0 ? Number(env.ZED_HTTP_TIMEOUT) : 120;
   const allowFileReads = flags.allowFileReads || env.ZED_HTTP_ALLOW_FILE_READS === '1';
@@ -288,11 +289,19 @@ export async function main(argv, env, io = {}) {
       stdin: request.stdin,
       timeoutSeconds,
       maxTime: request.maxTime,
-      readLimit: maxDisplayBytes + 3,
+      readLimit: maxDisplayBytes,
     });
     try {
       if (result.spawnError) {
-        throw new InputError([`could not run curl (${env.ZED_HTTP_CURL || 'curl'}): ${result.spawnError.message}`], request);
+        const tooBig = result.spawnError.code === 'E2BIG';
+        throw new InputError(
+          [
+            tooBig
+              ? 'the request is too large to hand to curl: a URL, header or curl argument is over the operating system limit (about 128 KB on Linux). Large bodies are fine in a plain request, which sends them on stdin.'
+              : `could not run curl (${env.ZED_HTTP_CURL || 'curl'}): ${result.spawnError.message}`,
+          ],
+          request,
+        );
       }
       // With --head curl copies the headers into --output; there is no body.
       if (request.nobody) {

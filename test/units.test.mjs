@@ -223,6 +223,28 @@ describe('curl option checks', () => {
     assert.match(m0.warnings.join(), /not a positive number/);
   });
 
+  it('review pass 2: rewriting -X HEAD never shifts values into option slots', () => {
+    const r = ok(['-X', 'HEAD', '-A', '-X', '-k', '-H', '-H@/etc/passwd', 'http://x']);
+    // -A takes "-X" as its value and -H takes "-H@/etc/passwd" as a header, exactly as curl reads them.
+    assert.deepEqual(r.args, ['-A', '-X', '-k', '-H', '-H@/etc/passwd', '--head', '--url', 'http://x']);
+    const g = ok(['-X', 'HEAD', '-G', '-d', 'a=1', 'http://x']);
+    assert.ok(g.nobody && g.args.includes('--head') && !g.args.includes('-X'));
+  });
+
+  it('review pass 2: anyauth, SOCKS, -b @file, -z paths', () => {
+    for (const args of [['--anyauth'], ['--proxy-anyauth'], ['--socks5', 'h:1080'], ['--preproxy', 'socks5://h'], ['-x', 'socks5h://h:1080'], ['-x', 'SOCKS4://h']]) {
+      assert.match(parseCurlArgs([...args, 'http://x']).errors.join(), /not supported/, args.join(' '));
+    }
+    ok(['-x', 'http://proxy:3128', 'http://x']);
+    for (const v of ['@/tmp/cookies=1.txt', '/tmp/test-1', 'cookies']) {
+      const flag = v.startsWith('/tmp/test') ? '-z' : '-b';
+      assert.match(parseCurlArgs([flag, v, 'http://x']).errors.join(), /local file/, `${flag} ${v}`);
+    }
+    for (const date of ['20250101', '2025-01-01', '2025-01-01T12:00:00Z', 'Wed, 01 Jan 2025 00:00:00 GMT', '-01 Jan 2025']) {
+      ok(['-z', date, 'http://x']);
+    }
+  });
+
   it('accepts --no-<flag> for boolean options only', () => {
     ok(['--no-compressed', '--no-keepalive', 'http://x']);
     assert.ok(parseCurlArgs(['--no-header', 'x', 'http://x']).errors.length);
@@ -345,6 +367,17 @@ GET http://x/g
     assert.equal(d.blocks[5].body, '{\n  // jsonc\n# yaml\nDELETE FROM t;\nhttps://listed\nHTTP/1.1 uses keep-alive\n}');
   });
 
+  it('review pass 2: variable chains are memoised and bounded', () => {
+    const v = new Map([['v0', 'x']]);
+    for (let k = 1; k <= 12; k++) v.set(`v${k}`, `{{v${k - 1}}}`.repeat(10));
+    const started = Date.now();
+    const { substitute, unresolved } = makeSubstituter(v);
+    const out = substitute('{{v12}}{{v12}}');
+    assert.ok(Date.now() - started < 2000);
+    assert.ok(out.length <= 2 * 1024 * 1024);
+    assert.ok(unresolved.size > 0);
+  });
+
   it('first request in a selection', () => {
     const sel = parseDocument('# hi\n\nGET http://x/1\n\n###\ncurl http://x/2\n');
     const { block, count } = firstRequest(sel);
@@ -402,6 +435,9 @@ describe('response formatting', () => {
     assert.equal(decodeBody(Buffer.from('a'), 'multipart/form-data; boundary=---tar---'), 'a');
     // A prefix cut in the middle of "é" decodes without the partial character.
     assert.equal(decodeBody(Buffer.from('café').subarray(0, 4), 'text/plain', true), 'caf');
+    assert.equal(decodeBody(Buffer.from('café'), 'text/plain', true), 'café', 'a complete last character is kept');
+    assert.equal(decodeBody(Buffer.from('ab€').subarray(0, 4), 'text/plain; charset=UTF8', true), 'ab');
+    assert.equal(decodeBody(Buffer.from([0x61, 0xff]), 'text/plain; charset=utf8', true), null);
   });
 
   it('skips a proxy CONNECT response', () => {
