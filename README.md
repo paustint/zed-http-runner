@@ -1,0 +1,352 @@
+# zed-http-runner
+
+A REST client for [Zed](https://zed.dev), in the spirit of VS Code's
+[REST Client](https://github.com/Huachao/vscode-restclient): put HTTP requests
+or pasted `curl` commands in a `.http` file, click the run button next to one,
+and the response opens in an editor tab with the status line, headers, and a
+pretty-printed, highlighted body.
+
+Everything here was built and tested on Linux without the Zed GUI. The parts
+that only Zed can show (gutter buttons, tabs, the task terminal) are
+**untested in Zed**. The checklist below is how to find out quickly.
+
+## Morning checklist
+
+Setup, about 5 minutes:
+
+```sh
+git clone <this repo> ~/dev/zed-http-runner      # any path works
+cd ~/dev/zed-http-runner
+./setup.sh --global-task                         # needs node 18+, git, curl
+node scripts/demo-server.mjs                     # leave running; serves http://127.0.0.1:8787
+```
+
+`setup.sh` should end with `zed-http doctor` output showing a node, a curl, an
+`editor:` line that ends in `zed`, and the path of the response file. It writes
+`extension.toml` (git-ignored), installs `~/.local/bin/zed-http`, and (with
+`--global-task`) adds one task to `~/.config/zed/tasks.json` after saving a
+`.bak` copy.
+
+Then in Zed:
+
+1. **Command palette → `zed: install dev extension` → pick the repo directory.**
+   Expect: "HTTP Request Runner" listed under installed extensions. Zed clones
+   the grammar from `file://…` into `<repo>/grammars/`, then compiles it to
+   WebAssembly (it downloads wasi-sdk the first time).
+2. **Open `examples/try-me.http`.** Expect: the language selector in the status
+   bar says **HTTP Request**. Methods, URLs, `{{variables}}`, header names,
+   curl options and the `###` separator titles are coloured, and the JSON body
+   is highlighted as JSON.
+3. **Click the ▶ in the gutter next to `GET {{base}}/echo?hello=world`.**
+   Expect: within about a second a `response.http` tab opens, starting
+   `# GET http://127.0.0.1:8787/echo?hello=world → 200 OK · N ms · …`, then
+   `HTTP/1.1 200 OK`, the headers, a blank line and an indented JSON body. The
+   terminal panel should *not* pop open.
+4. **Click ▶ on the other requests.** Expect the same tab to be reused and
+   reloaded each time. Try: the Chrome-style curl (the echoed body should show
+   `"cookie": "session=abc123; theme=dark"`); `/status/404` (a 404 response,
+   not an error); `/redirect/2` (a `# followed 2 redirects` line); `/png` (a
+   `[binary body … saved to …/response-body.png]` line); the port 9 curl (a
+   `# zed-http: request failed` document).
+5. **Paste your own "Copy as cURL"** into a new `.http` file you have saved,
+   for example `~/scratch.http`, and click ▶.
+6. **Unsaved buffer:** `cmd-n`, paste a curl command, select all, then
+   `task: spawn` → **HTTP: send selection**.
+
+What I could not verify here, most doubtful first, with what to try if it
+fails:
+
+| # | Unverified Zed behaviour | If it does not work |
+|---|---|---|
+| 1 | Installing the dev extension builds the grammar from a `file://` URL plus `rev` and `path = "grammar"` (a subdirectory of this same repository). I replicated Zed's clone-and-compile commands exactly (see "How it was verified"), but not inside Zed. | Open `zed: open log` and search for `http_request`. If it complains about the revision, check that `git status` shows `grammar/` committed and re-run `./setup.sh`. If it complains about the grammar directory, delete `<repo>/grammars/` and reinstall. Last resort: copy `grammar/` to its own repository (`git init` there, commit) and point `extension.toml` at it with no `path`. |
+| 2 | Opening the response tab: `zed <file>` from inside Zed's task terminal opens the file in the current window, reuses the tab when it is already open, and reloads it after the file changes on disk. Which pane it opens in, and whether it steals focus, is unknown. | If it opens a new window, set `export ZED_HTTP_EDITOR="zed --existing"` (or `--add`) in your shell profile. If it keeps stealing focus, drag the response tab into a split once and set `ZED_HTTP_OPEN=never`: the file is still rewritten, and Zed reloads the open tab. |
+| 3 | The gutter ▶ appears and runs the extension's task (`languages/http-request/tasks.json`). The source says Zed loads `tasks.json` from an extension's language directory and offers it for runnables with a matching tag. | Use the command palette: `task: spawn` → "HTTP: send request" with the cursor inside a request. If the task is missing there too, copy the task from `languages/http-request/tasks.json` into `~/.config/zed/tasks.json` (keep `"tags": ["http-request"]`). Check that `"gutter": {"runnables": true}` is not turned off in your settings. |
+| 4 | The task finds the launcher. Zed runs the command through your login shell; the command is `"$HOME/.local/bin/zed-http" send`, so PATH does not matter. | Open the terminal panel. The task's tab shows the error. Run `~/.local/bin/zed-http doctor` there. |
+| 5 | Terminal behaviour: `"reveal": "never"` keeps the terminal hidden; `"hide": "on_success"` closes the task's tab after a success. On a failure the tab stays in the terminal panel without popping up, but the error document opens in the editor instead. | If you would rather see the terminal on every run, override the task in `~/.config/zed/tasks.json` with `"reveal": "no_focus"`. |
+| 6 | Theme colours: the capture names are standard (`@keyword`, `@link_uri`, `@property`, `@string`, `@attribute`, `@title`, ...). JSON, HTML and XML bodies are injected; HTML and XML only highlight if those Zed extensions are installed. | Cosmetic. Edit `languages/http-request/highlights.scm` and reinstall. |
+| 7 | `"save": "current"` saves the file before sending, so `@variables` read from disk are current. | Harmless if it does nothing; variables then come from the last save. |
+| 8 | The global "HTTP: send selection" task is offered only while text is selected (it references `$ZED_SELECTED_TEXT`, and Zed hides tasks whose variables are missing). | Run it from `task: spawn` anyway. Without a selection the CLI writes a "no request found" document. |
+
+Known from Zed's source, not a guess: **an unsaved (untitled) buffer never
+shows gutter run buttons.** `Editor::refresh_runnables` returns early for
+buffers without a file (`crates/editor/src/runnables.rs`). Zed also
+auto-detects a pasted curl command in a new buffer as "Shell Script", so the
+extension's task is not offered there either. That is why the
+selection-based global task exists. The least painful workflow is to keep a
+saved scratch file (for example `~/scratch.http`) open.
+
+## What it does
+
+- **Requests in a file.** Any mix of:
+  - pasted curl commands: Chrome's and Firefox's "Copy as cURL" (bash/POSIX),
+    with multi-line `\` continuations, `'…'`, `"…"` and `$'…'` quoting, `-H`,
+    `-b`, `--data-raw`, `--compressed`, `-X`, and so on;
+  - REST Client style requests: `METHOD URL [HTTP/1.1]`, header lines, a blank
+    line, then the body;
+  - `###` separators (with an optional title), `#` and `//` comments, and file
+    variables `@name = value` used as `{{name}}`.
+- **One ▶ per request** in the gutter. The response goes to a single file,
+  `~/Library/Caches/zed-http/response.http` on macOS, which opens as a tab:
+
+  ```
+  # POST http://127.0.0.1:8787/echo → 200 OK · 4 ms · 261 B · 2026-12-10 21:03:04
+  HTTP/1.1 200 OK
+  content-type: application/json; charset=utf-8
+  content-length: 261
+
+  {
+    "id": 12345678901234567890,
+    ...
+  }
+  ```
+
+  The first line holds the timing and size. JSON is re-indented without
+  changing a single number or string (big integer IDs survive), then
+  highlighted. Bodies that are not text are saved next to the response file
+  (`response-body.png`, ...). Bodies over 2 MB are truncated in the tab and
+  saved whole.
+- **Errors appear in the same tab:** connection failures, timeouts, and
+  refused or invalid input.
+
+## Install (macOS)
+
+Requirements: Zed, Node.js 18 or newer (any install method: Homebrew, fnm,
+nvm, volta), git, and curl (macOS has it).
+
+```sh
+git clone <this repo> ~/dev/zed-http-runner
+cd ~/dev/zed-http-runner
+./setup.sh                  # add --global-task for the unsaved-buffer task
+```
+
+Then run `zed: install dev extension` in Zed and choose the directory.
+
+Re-run `./setup.sh` after a `git pull` that changes `grammar/`, or after moving
+the checkout. Zed builds the grammar from a git commit, and `setup.sh` points
+`extension.toml` at the current one. Then reinstall the dev extension, or
+click "Rebuild" on the Extensions page.
+
+`setup.sh` changes nothing outside the repo except
+`~/.local/bin/zed-http` and, with `--global-task`, `~/.config/zed/tasks.json`
+(backed up to `tasks.json.bak` first).
+
+To uninstall: remove the extension in Zed, then delete
+`~/.local/bin/zed-http`, the "HTTP: send selection" entry in
+`~/.config/zed/tasks.json`, and `~/Library/Caches/zed-http`.
+
+## Use
+
+- **Saved `.http` or `.rest` file:** click ▶ next to a request. You can also
+  put the cursor in it and run `task: spawn` → "HTTP: send request".
+  Optional keybinding, in `keymap.json`:
+
+  ```json
+  { "context": "Editor", "bindings": { "cmd-alt-r": ["task::Spawn", { "task_name": "HTTP: send request" }] } }
+  ```
+
+  (untested in Zed: with the cursor inside a request this should send that
+  request, like the gutter button).
+- **Unsaved buffer:** select the request (or all of it), then `task: spawn` →
+  "HTTP: send selection" (installed by `setup.sh --global-task`).
+- **Where the request comes from**, first match wins: the selection (if it
+  contains a request) → the request whose ▶ was clicked → the request at the
+  cursor row in the saved file. A selection holding several requests sends the
+  first one and says so.
+- **Separating requests:** `###` lines, as in REST Client. A comment, a
+  `METHOD URL` line, a `curl` line or an `@var` line also ends the previous
+  request, so pasted curls can simply follow each other. A plain request's
+  body runs until the next such line.
+- **Variables:** `@host = localhost:8080` anywhere in the file, used as
+  `{{host}}` in URLs, headers, bodies and curl arguments. Variables can refer
+  to each other. Also supported: `{{$guid}}`, `{{$uuid}}`, `{{$timestamp}}`,
+  `{{$isoTimestamp}}`, `{{$randomInt 1 100}}`, `{{$datetime iso8601}}`, and
+  `{{$datetime rfc1123}}`. Unknown variables are sent as written and listed in
+  a note.
+- **Plain requests** follow redirects and accept compressed responses (like
+  REST Client). curl commands do exactly what their flags say: add `-L` to
+  follow redirects.
+
+### Settings (environment variables)
+
+Put these in your shell profile. Zed tasks run in a login shell.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ZED_HTTP_EDITOR` | `zed`, `zeditor`, ... found on PATH, then `/usr/local/bin/zed`, `/Applications/Zed.app/Contents/MacOS/cli` | Command that opens a file in Zed; may include flags, e.g. `zed --existing` |
+| `ZED_HTTP_OPEN` | `always` | `never`: only rewrite the response file (Zed reloads an open tab) |
+| `ZED_HTTP_RESPONSE_DIR` | `~/Library/Caches/zed-http` (macOS), `$XDG_CACHE_HOME/zed-http` | Where `response.http` and saved bodies go |
+| `ZED_HTTP_TIMEOUT` | `120` | Seconds before a request is abandoned (a curl `-m` wins) |
+| `ZED_HTTP_MAX_DISPLAY_BYTES` | `2097152` | Body bytes shown in the tab |
+| `ZED_HTTP_ALLOW_FILE_READS` | unset | `1` lets curl read local files (`-d @file`, `-F f=@file`, `-T`, `-b file`, `-H @file`) |
+| `ZED_HTTP_CURL` | `curl` | curl executable |
+
+`zed-http doctor` prints what it resolved. `zed-http send --help` lists the
+command-line flags (`--file`/`--line`, `--text`, `--stdin`, `--print`).
+
+## Safety
+
+The text you paste is treated as untrusted. Nothing in it runs except one
+`curl`, which is started directly with an argument list (never through a
+shell):
+
+- The command is split into words by a small parser
+  ([`cli/lib/shell.mjs`](cli/lib/shell.mjs)) that understands quoting and
+  continuations, and **refuses** `$VAR`, `${…}`, `$(…)`, backticks, `;`, `|`,
+  `&`, `&&`, `<`, `>`, and `(…)` outside quotes. Inside single quotes they are
+  plain text. The first word must be exactly `curl`. The `curl` binary that
+  runs is always the one from your PATH (or `ZED_HTTP_CURL`), never a path from
+  the paste.
+- curl options are checked against an allow-list
+  ([`cli/lib/curl.mjs`](cli/lib/curl.mjs)). Output options (`-o`, `-O`, `-D`,
+  `-w`, `-i`, `-v`, ...) are dropped with a note, because the response is shown
+  in the editor. Options that write files (`-c`, `--libcurl`, `--trace`, ...),
+  read a config (`-K`), read `~/.netrc`, use `--variable`, or add more
+  transfers (`--next`, `-Z`) are refused. Unknown options are refused rather
+  than guessed at. Reading local files into the request is refused unless
+  `ZED_HTTP_ALLOW_FILE_READS=1`.
+- curl runs with `-q` (ignore `~/.curlrc`), `--globoff`, and
+  `--proto =http,https --proto-redir =http,https`.
+- `{{variables}}` are substituted into the already-split words, so a variable
+  value can never become shell syntax.
+- Request text reaches the CLI through an environment variable, never through
+  the task's command line. Zed joins task arguments into a shell command
+  without quoting them.
+
+## Design decisions (and why)
+
+- **Grammar, queries, a task, and a CLI.** Zed extensions cannot add panels,
+  webviews or commands. What they can ship is a tree-sitter grammar, queries,
+  and, verified in Zed's source (`load_plugin_language` in
+  `crates/extension_host`), a `tasks.json` next to a language's `config.toml`.
+  A `runnables.scm` match tagged `http-request` puts a ▶ in the gutter. That
+  runs the extension's task, which runs `zed-http`.
+- **The request travels in `$ZED_CUSTOM_request`.** Every non-underscore
+  capture in `runnables.scm` becomes a `ZED_CUSTOM_<name>` task variable, and
+  every task variable is also exported to the task's environment
+  (`crates/task/src/task_template.rs`). So the CLI gets the exact text of the
+  request, including unsaved edits, without reading the file. The file
+  (`$ZED_FILE`) is only read for `@variables`. The task saves first
+  (`"save": "current"`), so those are current.
+- **One grammar for requests, curl, and responses.** Highlighting the response
+  tab with the same grammar keeps one extension and one language. A response
+  document is always the last thing in a file, so its body may contain
+  anything (even `###`). It never produces ▶ buttons.
+- **No external scanner.** The grammar is line oriented. Newlines are attached
+  to the line they end (the parser prefers to shift them), and tree-sitter's
+  lexical precedence picks between "body text" and "start of a new block".
+  That precedence is also why a comment or request line ends a body (see
+  "Use"). `test/consistency.test.mjs` checks that the CLI's own parser
+  (`cli/lib/document.mjs`) splits documents exactly like the grammar, on the
+  samples, every corpus case, and 300 generated documents.
+- **curl does the HTTP, for curl commands and plain requests alike.** Pasted
+  commands behave exactly as in a terminal. Plain requests become a curl
+  argument list (`--request`, `--url`, `--header`, `--data-binary @-` with the
+  body on stdin). curl is on every Mac, so the only other runtime is Node.
+  Node's own HTTP client would differ from curl in many small ways (HTTP/2,
+  proxies, TLS, cookies).
+- **A stable response path** (`response.http` in a cache directory, rewritten
+  atomically, mode 0600) so repeated sends reuse one tab instead of littering.
+  Timing, size and status are in the first line. Notes (dropped options,
+  unresolved variables, redirects, truncation) are `#` comment lines above the
+  status line.
+- **Errors go to the editor, not the terminal.** Zed can reveal a task's
+  terminal always or never, but not "on failure only". So the task never
+  reveals it, and closes it on success. On failure the CLI opens an error
+  document in the same tab, and the terminal tab stays in the panel for
+  details.
+- **`extension.toml` is generated** from `extension.toml.in` by `setup.sh`.
+  Zed needs the grammar's repository URL and commit. Those differ per
+  machine (absolute `file://` path), so a committed value would always be
+  wrong or dirty the working tree. `rev` is the last commit that touched
+  `grammar/`, and setup refuses to run while `grammar/` has uncommitted
+  changes. Zed builds from the commit, not the working tree.
+- **Parser ABI 14** (`tree-sitter generate --abi 14`), accepted by every Zed
+  release of the last two years. Zed's current tree-sitter accepts ABI 13–15.
+- **Launcher with a remembered node.** `~/.local/bin/zed-http` records the real
+  path of the node that ran `setup.sh` (resolving fnm/volta shims). It falls
+  back to `node` on PATH and the usual install locations, so it still works if
+  that version is removed.
+
+## Known gaps compared with VS Code REST Client
+
+- **Unsaved buffers get no ▶** (a Zed limitation, see above). Use a saved
+  scratch file or the selection task.
+- The response opens as a normal tab in the current pane, not side by side.
+  Zed's CLI cannot split. Drag it into a split once and set `ZED_HTTP_OPEN=never`.
+- No environments (`rest-client.environmentVariables`, `$shared`), no `.env` /
+  `$dotenv` / `$processEnv` (left out on purpose: a pasted request should not be
+  able to send your environment anywhere), and no prompt variables.
+- No request chaining (`# @name login` + `{{login.response.body.token}}`),
+  history, "copy as code", or saving the response from a command.
+- Request metadata comments (`# @no-redirect`, `# @no-cookie-jar`, ...) are
+  highlighted but ignored. Plain requests always follow redirects; use a curl
+  command without `-L` for the other behaviour.
+- No cookie jar shared between requests.
+- No `< ./file.json` body includes or multipart file parts (refused with a
+  note), and no GraphQL request mode.
+- No multi-line query continuation (`?a=1` / `&b=2` on the lines below the
+  request line).
+- curl commands copied for Windows (`cmd` `^` escapes, PowerShell) are not
+  understood. Use "Copy as cURL (bash)".
+- Shell features in pasted commands (`$VAR`, `$(…)`, pipes like `| jq`) are
+  refused instead of interpreted. Inline the values. `jq`-style
+  post-processing is unnecessary because JSON is pretty-printed.
+- A request text larger than the OS limit for one environment variable (about
+  128 KB on Linux, about 1 MB in total on macOS) cannot be passed by Zed. For
+  huge bodies, save the file and use the cursor-row fallback (`zed-http send
+  --file … --line …`).
+- `$'…'` strings that decode to bytes which are not valid UTF-8 (`$'\xff'`)
+  are refused, because they cannot be passed through as an argument.
+
+## How it was verified
+
+`scripts/verify.sh` runs everything below from a clean clone. It needs node,
+npm, git, curl, a C compiler, Rust, and cmake; it downloads wasi-sdk 34.
+
+1. `tree-sitter generate --abi 14` reproduces the committed `grammar/src`
+   exactly.
+2. `tree-sitter test`: 32 corpus cases (Chrome and Firefox curl output,
+   `$'…'`, continuations, operators, plain requests and bodies, separators,
+   variables, CRLF, missing final newline, response documents). None
+   contains an ERROR node.
+3. `scripts/build-grammar-wasm.sh` builds `http_request.wasm` the way Zed's
+   `ExtensionBuilder` does: `git init`, `remote add`, `fetch --depth 1 origin
+   <rev>`, `checkout`, then wasi-sdk 34 `clang -fPIC -shared -Os
+   -Wl,--export=tree_sitter_http_request …` on `grammar/src/parser.c`. It reads
+   the URL, rev and path from the generated `extension.toml`.
+4. `tools/zed-query-check` (Rust, pinned to the tree-sitter revision Zed uses,
+   with wasmtime) loads that `.wasm` through `WasmStore` as Zed does, compiles
+   every `.scm`, and reports ERROR nodes, highlights (last capture wins, as in
+   Zed), injections, runnables (with the `ZED_CUSTOM_*` values Zed would export)
+   and outline items for the samples. `node scripts/show-highlights.mjs` renders
+   its `--json` output for reading. The highlighting was read through by hand.
+5. `node --test "test/*.test.mjs"` (unit, CLI and end-to-end suites):
+   - CLI against a local server: methods, headers (empty and repeated), bodies,
+     cookies, redirects, 4xx/5xx, `--fail`, binary, large, gzip, charsets,
+     invalid JSON, invalid input, connection refused, timeouts, a missing curl,
+     a missing editor, and 15 injection attempts (each checks that its marker
+     file is never created);
+   - end to end: `setup.sh` into a temporary `$HOME`, the runnable texts taken
+     from the `.wasm` grammar, `tasks.json` resolved with Zed's variable rules,
+     run through `sh -c` with a stub `zed`, and the response documents parsed
+     again by the grammar;
+   - grammar/CLI consistency on the samples, the corpus inputs, and 300
+     generated documents.
+
+Not verified: anything inside the Zed GUI (see the checklist), and macOS
+itself. The scripts avoid GNU-only tools and bash 4 features, but have only run
+on Linux.
+
+## Layout
+
+```
+extension.toml.in        template; setup.sh writes extension.toml
+grammar/                 tree-sitter grammar (grammar.js), generated src/, corpus tests
+languages/http-request/  config.toml, highlights/injections/runnables/outline queries, tasks.json
+cli/                     zed-http (Node, no dependencies)
+setup.sh                 manifest + launcher (+ --global-task)
+scripts/                 verify.sh, build-grammar-wasm.sh, demo-server.mjs, …
+tools/zed-query-check/   Rust harness: wasm grammar + queries, the way Zed loads them
+test/                    node:test suites, samples, local test server
+examples/try-me.http     requests against the demo server
+```
