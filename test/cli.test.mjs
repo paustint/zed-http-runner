@@ -246,9 +246,9 @@ describe('responses', () => {
     const bytes = 3 * 1024 * 1024;
     const r = await send(`GET ${base}/large?bytes=${bytes}`, { env: { ZED_HTTP_MAX_DISPLAY_BYTES: String(1024 * 1024) } });
     assert.equal(r.code, 0);
-    assert.match(r.doc, /note: body is 3\.0 MB; showing the first 1\.0 MB, full body saved to .*response-body\.txt/);
+    assert.match(r.doc, /note: body is 3\.0 MB; showing the first 1\.0 MB, full body saved to .*response-body\.txt\.http-response/);
     assert.ok(r.doc.length < 1024 * 1024 + 2000);
-    assert.equal(statSync(join(r.outDir, 'response-body.txt')).size, bytes);
+    assert.equal(statSync(join(r.outDir, 'response-body.txt.http-response')).size, bytes);
   });
 
   it('pretty-prints a large JSON array', async () => {
@@ -624,7 +624,7 @@ describe('review pass 4 regressions', () => {
     const r = await send(`curl --compressed ${base}/bomb`, { env: { ZED_HTTP_MAX_FILESIZE: '1M' } });
     assert.equal(r.code, 1, r.doc);
     assert.match(r.doc, /note: download stopped at the 1\.0 MB limit/);
-    const saved = join(r.outDir, 'response-body.bin.txt');
+    const saved = join(r.outDir, 'response-body.bin.http-response');
     assert.ok(statSync(saved).size <= 1024 * 1024);
   });
 
@@ -934,7 +934,7 @@ describe('review pass 10 regressions', () => {
 });
 
 describe('review pass 11 regressions', () => {
-  it('saved bodies that are not images or JSON end in .txt (no first-line language detection)', async () => {
+  it('saved bodies that are not images or JSON end in .http-response (no first-line language detection)', async () => {
     const { createServer: createTcp } = await import('node:net');
     const body = Buffer.from('// go run main.go\npackage main\n\nfunc main() {}\n\x00');
     const raw = createTcp((sock) => {
@@ -947,7 +947,7 @@ describe('review pass 11 regressions', () => {
     await new Promise((r) => raw.listen(0, '127.0.0.1', r));
     const r = await send(`GET http://127.0.0.1:${raw.address().port}/`);
     raw.close();
-    assert.ok(existsSync(join(r.outDir, 'response-body.bin.txt')), readdirSync(r.outDir).join());
+    assert.ok(existsSync(join(r.outDir, 'response-body.bin.http-response')), readdirSync(r.outDir).join());
     const bytes = readFileSync(r.file);
     assert.ok(!bytes.includes(0x1b) && !bytes.includes(0x07), 'no ESC/BEL in the document');
   });

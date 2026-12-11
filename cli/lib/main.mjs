@@ -383,11 +383,12 @@ export async function main(argv, env, io = {}) {
           if (flags.print) return null;
           const image = isViewableImage(ext, result.bodyHead);
           // Only verified images and JSON keep their own extension. Anything
-          // else ends in .txt: an extension match wins over Zed's first-line
-          // language detection (`// go run` → Go, with ▶ buttons, …), and
-          // extensions can add more such patterns than any list here.
-          const keepsExtension = ext === 'json' || ext === 'txt' || image;
-          const path = join(responseDir, keepsExtension ? `response-body.${ext}` : `response-body.${ext}.txt`);
+          // else ends in .http-response, which this extension's runnable-free
+          // "HTTP Response" language claims: a language claiming the suffix
+          // wins over Zed's first-line detection (`// go run` → Go, with ▶
+          // buttons). (.txt would not: Plain Text is not matched by suffix.)
+          const keepsExtension = ext === 'json' || image;
+          const path = join(responseDir, keepsExtension ? `response-body.${ext}` : `response-body.${ext}.http-response`);
           // A saved body is byte-exact, so an editor directive in it would
           // pick its language in Zed (modelines, #!): don't save those.
           if (!image && (bytesHaveModelineMarker(result.bodyHead) || bytesHaveModelineMarker(result.bodyTail))) {

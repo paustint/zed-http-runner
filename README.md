@@ -109,8 +109,8 @@ saved scratch file (for example `~/scratch.http`) open.
   The first line holds the timing and size. JSON is re-indented without
   changing a single number or string (big integer IDs survive), then
   highlighted. Bodies that are not text are saved next to the response file
-  (`response-body.png`, `response-body.bin.txt`, …: only real images and
-  JSON keep their own extension). Bodies over 2 MB are truncated in the tab and
+  (`response-body.png`, `response-body.bin.http-response`, …: only real
+  images and JSON keep their own extension). Bodies over 2 MB are truncated in the tab and
   saved whole.
 - **Errors appear in the same tab:** connection failures, timeouts, and
   refused or invalid input.
@@ -257,7 +257,7 @@ shell):
   runnables into a file of pasted text.
 - The response file has its own language ("HTTP Response") with no runnables
   query, so nothing a server sends can become a ▶ button. Saved bodies
-  (`response-body.bin.txt`, …) cannot turn into request files either: the
+  (`response-body.bin.http-response`, …) cannot turn into request files either: the
   request language is chosen by file extension only (no first-line
   detection). The response body is highlighted by injecting JSON only (HTML
   would bring JavaScript and its test runnables along). Zed evaluates the
@@ -581,14 +581,20 @@ in `test/`). The main ones:
 - **pass 11** (Claude):
   - a saved `.bin` body starting `// go run` would open as Go (Zed's
     first-line detection, with ▶ buttons). Saved bodies other than
-    verified images and JSON now end in `.txt`, which wins over content
-    detection whatever patterns installed extensions add;
+    verified images and JSON now end in `.http-response` (pass 12 found that
+    `.txt` does not work: Zed's Plain Text is not matched by suffix). That
+    suffix belongs to the runnable-free "HTTP Response" language, and a
+    suffix match wins over content detection, whatever patterns installed
+    extensions add;
   - the `[binary body: …]` line carried the raw Content-Type (ESC/BEL).
 - **pass 11** (Gemini):
   - thousands of zero-width ISO-2022 escapes could push a marker past the
     4 KB check windows; 7-bit bodies containing ESC are no longer saved;
   - only PNG, JPEG, GIF and WebP count as images (Zed's viewer), each
     checked against its own signature.
+- **pass 12** (Claude): the `.txt` suffix from pass 11 did not block
+  Zed's first-line detection (Plain Text is not matched by suffix in Zed);
+  saved bodies now end in `.http-response`.
 
 ## Layout
 
