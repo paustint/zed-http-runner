@@ -558,13 +558,13 @@
           "content": {
             "type": "ALIAS",
             "content": {
-              "type": "TOKEN",
+              "type": "IMMEDIATE_TOKEN",
               "content": {
                 "type": "PREC",
                 "value": 6,
                 "content": {
                   "type": "PATTERN",
-                  "value": "([^#\\/ \\t\\r\\n]|\\/[^\\/\\r\\n])[^\\r\\n]*|\\/"
+                  "value": "[ \\t]+(([^#\\/ \\t\\r\\n]|\\/[^\\/\\r\\n])[^\\r\\n]*|\\/)"
                 }
               }
             },
@@ -890,43 +890,15 @@
       }
     },
     "command_name": {
-      "type": "CHOICE",
-      "members": [
-        {
-          "type": "TOKEN",
-          "content": {
-            "type": "PREC",
-            "value": 2,
-            "content": {
-              "type": "PATTERN",
-              "value": "curl[ \\t]+"
-            }
-          }
-        },
-        {
-          "type": "SEQ",
-          "members": [
-            {
-              "type": "TOKEN",
-              "content": {
-                "type": "PREC",
-                "value": 2,
-                "content": {
-                  "type": "PATTERN",
-                  "value": "curl\\\\\\r?\\n"
-                }
-              }
-            },
-            {
-              "type": "IMMEDIATE_TOKEN",
-              "content": {
-                "type": "PATTERN",
-                "value": "[ \\t]+"
-              }
-            }
-          ]
+      "type": "TOKEN",
+      "content": {
+        "type": "PREC",
+        "value": 2,
+        "content": {
+          "type": "PATTERN",
+          "value": "curl([ \\t]+|\\\\\\r?\\n[ \\t]+)"
         }
-      ]
+      }
     },
     "option": {
       "type": "PREC_RIGHT",

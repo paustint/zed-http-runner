@@ -163,7 +163,9 @@ module.exports = grammar({
     // Both outrank every token that could start a new block, even `###`.
     _line_end: $ => choice(
       alias(token(prec(PREC.value, /(#|\/\/)[^\r\n]*/)), $.comment),
-      field('trailing', alias(token(prec(PREC.value, /([^#\/ \t\r\n]|\/[^\/\r\n])[^\r\n]*|\//)), $.trailing_text)),
+      // Must be set off by blanks (the token includes them): text glued to
+      // the URL is part of the URL.
+      field('trailing', alias(token.immediate(prec(PREC.value, /[ \t]+(([^#\/ \t\r\n]|\/[^\/\r\n])[^\r\n]*|\/)/)), $.trailing_text)),
     ),
 
     // The trailing blank is part of the token so that a body line such as
@@ -231,10 +233,7 @@ module.exports = grammar({
     // `curl ` or `curl\⏎` plus an indented next line (`curl\⏎url` would be
     // the single word "curlurl" to a shell). Two tokens, so that inside a
     // command a word `curl\⏎` is at least as long as this keyword.
-    command_name: _ => choice(
-      token(prec(PREC.keyword, /curl[ \t]+/)),
-      seq(token(prec(PREC.keyword, /curl\\\r?\n/)), token.immediate(/[ \t]+/)),
-    ),
+    command_name: _ => token(prec(PREC.keyword, /curl([ \t]+|\\\r?\n[ \t]+)/)),
 
     // A word may hold a backslash-newline: the shell joins the lines.
     option: $ => prec.right(seq(

@@ -552,7 +552,9 @@ HTTP/x glued to the URL stays in the URL; a comment may follow the version
 
 GET http://h/{{p}}HTTP/2/status
 GET http://h/ HTTP/1.1#note
-GET http://h/ HTTP/1.1/x
+GET http://h/ HTTP/1.1 /x
+GET {{host
+GET http://h/{{a}/b
 
 ---
 
@@ -573,4 +575,12 @@ GET http://h/ HTTP/1.1/x
       (method)
       (url)
       (http_version)
-      (trailing_text))))
+      (trailing_text)))
+  (request
+    (request_line
+      (method)
+      (url)))
+  (request
+    (request_line
+      (method)
+      (url))))

@@ -59,11 +59,6 @@
     "fields": {}
   },
   {
-    "type": "command_name",
-    "named": true,
-    "fields": {}
-  },
-  {
     "type": "curl_command",
     "named": true,
     "fields": {
@@ -484,6 +479,10 @@
   {
     "type": "@",
     "named": false
+  },
+  {
+    "type": "command_name",
+    "named": true
   },
   {
     "type": "comment",
