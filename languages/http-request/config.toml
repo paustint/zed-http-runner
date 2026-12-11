@@ -5,3 +5,9 @@ line_comments = ["# ", "// "]
 tab_size = 2
 # Extensionless files whose first line is a curl command or a request line.
 first_line_pattern = "^(curl\\s|(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) https?://)"
+# Auto-close braces for JSON bodies; quotes are left alone because curl
+# arguments use them unbalanced across lines.
+brackets = [
+  { start = "{", end = "}", close = true, newline = true },
+  { start = "[", end = "]", close = true, newline = true },
+]
