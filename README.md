@@ -109,7 +109,8 @@ saved scratch file (for example `~/scratch.http`) open.
   The first line holds the timing and size. JSON is re-indented without
   changing a single number or string (big integer IDs survive), then
   highlighted. Bodies that are not text are saved next to the response file
-  (`response-body.png`, ...). Bodies over 2 MB are truncated in the tab and
+  (`response-body.png`, `response-body.bin.txt`, …: only real images and
+  JSON keep their own extension). Bodies over 2 MB are truncated in the tab and
   saved whole.
 - **Errors appear in the same tab:** connection failures, timeouts, and
   refused or invalid input.
@@ -256,7 +257,7 @@ shell):
   runnables into a file of pasted text.
 - The response file has its own language ("HTTP Response") with no runnables
   query, so nothing a server sends can become a ▶ button. Saved bodies
-  (`response-body.bin`, …) cannot turn into request files either: the
+  (`response-body.bin.txt`, …) cannot turn into request files either: the
   request language is chosen by file extension only (no first-line
   detection). The response body is highlighted by injecting JSON only (HTML
   would bring JavaScript and its test runnables along). Zed evaluates the
@@ -577,6 +578,12 @@ in `test/`). The main ones:
     `image/avif`; images are now recognised by their bytes;
   - the zero-width space broke header lines such as `X-Index:` in the
     response grammar; those names get a blank before the colon instead.
+- **pass 11** (Claude):
+  - a saved `.bin` body starting `// go run` would open as Go (Zed's
+    first-line detection, with ▶ buttons). Saved bodies other than
+    verified images and JSON now end in `.txt`, which wins over content
+    detection whatever patterns installed extensions add;
+  - the `[binary body: …]` line carried the raw Content-Type (ESC/BEL).
 
 ## Layout
 

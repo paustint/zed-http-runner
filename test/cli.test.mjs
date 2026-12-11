@@ -624,7 +624,7 @@ describe('review pass 4 regressions', () => {
     const r = await send(`curl --compressed ${base}/bomb`, { env: { ZED_HTTP_MAX_FILESIZE: '1M' } });
     assert.equal(r.code, 1, r.doc);
     assert.match(r.doc, /note: download stopped at the 1\.0 MB limit/);
-    const saved = join(r.outDir, 'response-body.bin');
+    const saved = join(r.outDir, 'response-body.bin.txt');
     assert.ok(statSync(saved).size <= 1024 * 1024);
   });
 
@@ -807,7 +807,7 @@ describe('review pass 8 (Claude) regressions', () => {
     raw.close();
     assert.equal(r.code, 0, r.doc);
     assert.match(r.doc, /the body was not saved: it contains an editor modeline/);
-    assert.ok(!existsSync(join(r.outDir, 'response-body.bin')));
+    assert.deepEqual(readdirSync(r.outDir).filter((f) => f.startsWith('response-body')), []);
   });
 });
 
@@ -873,7 +873,7 @@ describe('review pass 10 regressions', () => {
     const r = await send(`GET http://127.0.0.1:${raw.address().port}/`);
     raw.close();
     assert.match(r.doc, /the body was not saved/);
-    assert.ok(!existsSync(join(r.outDir, 'response-body.avif')));
+    assert.deepEqual(readdirSync(r.outDir).filter((f) => f.startsWith('response-body')), []);
     const png = await send(`GET ${base}/png`);
     assert.ok(existsSync(join(png.outDir, 'response-body.png')), 'a real PNG is still saved');
   });
@@ -930,5 +930,25 @@ describe('review pass 10 regressions', () => {
     const r = await send(`GET http://127.0.0.1:${raw.address().port}/`);
     raw.close();
     assert.match(r.doc, /the body was not saved/);
+  });
+});
+
+describe('review pass 11 regressions', () => {
+  it('saved bodies that are not images or JSON end in .txt (no first-line language detection)', async () => {
+    const { createServer: createTcp } = await import('node:net');
+    const body = Buffer.from('// go run main.go\npackage main\n\nfunc main() {}\n\x00');
+    const raw = createTcp((sock) => {
+      sock.on('error', () => {});
+      sock.once('data', () => {
+        sock.write(`HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream; a=\x1b(B\x07 vi\x1b(Bm: set ft=python:\r\nContent-Length: ${body.length}\r\n\r\n`);
+        sock.end(body);
+      });
+    });
+    await new Promise((r) => raw.listen(0, '127.0.0.1', r));
+    const r = await send(`GET http://127.0.0.1:${raw.address().port}/`);
+    raw.close();
+    assert.ok(existsSync(join(r.outDir, 'response-body.bin.txt')), readdirSync(r.outDir).join());
+    const bytes = readFileSync(r.file);
+    assert.ok(!bytes.includes(0x1b) && !bytes.includes(0x07), 'no ESC/BEL in the document');
   });
 });

@@ -381,7 +381,12 @@ export async function main(argv, env, io = {}) {
           // --print writes nothing to disk.
           saveBody: async (ext) => {
           if (flags.print) return null;
-          const path = join(responseDir, `response-body.${ext}`);
+          // Only verified images and JSON keep their own extension. Anything
+          // else ends in .txt: an extension match wins over Zed's first-line
+          // language detection (`// go run` → Go, with ▶ buttons, …), and
+          // extensions can add more such patterns than any list here.
+          const keepsExtension = ext === 'json' || ext === 'txt' || (/^(png|jpg|gif|webp|avif|ico)$/.test(ext) && looksLikeImage(result.bodyHead));
+          const path = join(responseDir, keepsExtension ? `response-body.${ext}` : `response-body.${ext}.txt`);
           // A saved body is byte-exact, so an editor directive in it would
           // pick its language in Zed (modelines, #!): don't save those.
           const image = /^(png|jpg|gif|webp|avif|ico)$/.test(ext) && looksLikeImage(result.bodyHead);

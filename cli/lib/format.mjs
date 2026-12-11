@@ -241,7 +241,7 @@ export async function renderResponse({ method, url, result, notes, now, maxDispl
   if (text === null) {
     const saved = await saveBody(extensionFor(contentType, false));
     const where = saved ? `saved to ${saved}` : 'not saved';
-    bodyText = `[binary body: ${size.toLocaleString('en-US')} bytes${contentType ? `, ${contentType}` : ''}; ${where}]`;
+    bodyText = `[binary body: ${size.toLocaleString('en-US')} bytes${contentType ? `, ${controlsToText(contentType)}` : ''}; ${where}]`;
   } else {
     if (size > maxDisplayBytes) {
       const saved = await saveBody(extensionFor(contentType, true));
