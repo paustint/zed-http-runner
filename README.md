@@ -54,8 +54,10 @@ Then in Zed:
    `# zed-http: request failed` document).
 5. **Paste your own "Copy as cURL"** into a new `.http` file you have saved,
    for example `~/scratch.http`, and click ▶.
-6. **Unsaved buffer:** `cmd-n`, paste a curl command, select all, then
-   `task: spawn` → **HTTP: send selection**.
+6. **Unsaved buffer:** `cmd-n`, paste a curl command, then set the buffer's
+   language to **HTTP Request** with the language selector in the status bar.
+   That gives highlighting, and it removes Shell Script's own tasks (see
+   Safety). Select all, then `task: spawn` → **HTTP: send selection**.
 
 What I could not verify here, most doubtful first, with what to try if it
 fails:
@@ -156,8 +158,10 @@ To uninstall: remove the extension in Zed, then delete
 
   (untested in Zed: with the cursor inside a request this should send that
   request, like the gutter button).
-- **Unsaved buffer:** select the request (or all of it), then `task: spawn` →
-  "HTTP: send selection" (installed by `setup.sh --global-task`).
+- **Unsaved buffer:** set its language to "HTTP Request" first (Zed guesses
+  "Shell Script" for a pasted curl), select the request (or all of it), then
+  `task: spawn` → "HTTP: send selection" (installed by
+  `setup.sh --global-task`).
 - **Where the request comes from**, first match wins: the request whose ▶
   was clicked (or, from `task: spawn`, the one holding the cursor) → the
   selection (unsaved buffers) → the request at the cursor row in the saved
@@ -243,6 +247,11 @@ shell):
   `--proto =http,https --proto-redir =http,https`, and without a controlling
   terminal, so it can never stop at an invisible password prompt
   (`-u user` without a password sends an empty one).
+- **Never pick Zed's own "execute selection" task for a pasted request.**
+  Zed offers it in Shell Script buffers (which is what it guesses for a
+  pasted curl in a new buffer). It runs the selected text in your shell,
+  `$(…)` and all, which is exactly what zed-http refuses to do. Switch the
+  buffer to "HTTP Request" and that task is not offered.
 - **Recommended:** set `"modeline_lines": 0` in Zed's settings. It turns
   off modelines everywhere, which closes this whole class of tricks for
   any file you open, not only zed-http's.
@@ -595,6 +604,11 @@ in `test/`). The main ones:
 - **pass 12** (Claude): the `.txt` suffix from pass 11 did not block
   Zed's first-line detection (Plain Text is not matched by suffix in Zed);
   saved bodies now end in `.http-response`.
+- **pass 15** (both, final): no code findings. Gemini's passes 12–15 found
+  nothing, and Claude's 14–15 found nothing in the code. Claude noted that
+  Zed's Shell Script "execute selection" task sits next to "HTTP: send
+  selection" in the unsaved-buffer flow; the instructions now switch the
+  buffer to HTTP Request first.
 - **pass 13** (Claude): a saved `.json` body would start Zed's JSON
   language server, which may fetch a `$schema` URL the server chose; JSON
   is saved as `.json.http-response` too.
