@@ -253,7 +253,7 @@ module.exports = grammar({
 
     // Anything that would make a shell do more than run curl. The CLI
     // refuses commands containing these; the grammar only flags them.
-    shell_operator: _ => token(prec(PREC.option, choice('|', '||', '&', '&&', ';', ';;', '<', '>', '>>', '<<', '(', ')', '2>', '2>&1', '&>'))),
+    shell_operator: _ => token(prec(PREC.option, choice('|', '||', '&', '&&', ';', ';;', '<', '>', '>>', '<<', '(', ')', '2>', '&>'))),
 
     argument: $ => prec.right(seq(
       $._segment,

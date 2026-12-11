@@ -456,7 +456,10 @@ curl http://x/4\
     (argument
       (raw_string
         (string_content)))
-    (shell_operator)))
+    (shell_operator)
+    (shell_operator)
+    (argument
+      (word))))
 
 ========================================================================
 A continuation glued to an option continues the word
@@ -489,5 +492,29 @@ curl\
 (document
   (curl_command
     (command_name)
+    (argument
+      (word))))
+
+========================================================================
+A word glued to a redirection is a word
+========================================================================
+
+curl http://x/a 2>&1#note \
+GET http://x/b
+
+---
+
+(document
+  (curl_command
+    (command_name)
+    (argument
+      (word))
+    (shell_operator)
+    (shell_operator)
+    (argument
+      (word))
+    (line_continuation)
+    (argument
+      (word))
     (argument
       (word))))

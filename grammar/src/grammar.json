@@ -1044,10 +1044,6 @@
             },
             {
               "type": "STRING",
-              "value": "2>&1"
-            },
-            {
-              "type": "STRING",
               "value": "&>"
             }
           ]
