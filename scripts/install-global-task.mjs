@@ -1,0 +1,106 @@
+#!/usr/bin/env node
+// Adds the "HTTP: send selection" task to Zed's global tasks.json, for
+// unsaved (untitled) buffers, where Zed shows no gutter buttons and the
+// extension's own task is not offered unless the buffer's language is set.
+//
+// The file is JSON with comments, so the task is inserted as text before the
+// closing bracket rather than re-serialising (which would drop comments).
+// A backup is written next to it first.
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+export const LABEL = 'HTTP: send selection';
+export const TASK = {
+  label: LABEL,
+  command: '"$HOME/.local/bin/zed-http" send',
+  // Referencing the selection makes Zed list the task only when text is selected.
+  env: { ZED_HTTP_SELECTION_PRESENT: '$ZED_SELECTED_TEXT' },
+  use_new_terminal: false,
+  allow_concurrent_runs: true,
+  reveal: 'never',
+  hide: 'on_success',
+  save: 'none',
+};
+
+export function zedConfigDir(env = process.env, home = homedir()) {
+  if (env.ZED_CONFIG_DIR) return env.ZED_CONFIG_DIR;
+  return join(env.XDG_CONFIG_HOME || join(home, '.config'), 'zed');
+}
+
+/** Blank out comments and strings so brackets can be found structurally. */
+function mask(text) {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      out += '"' + ' '.repeat(Math.max(0, j - i - 1)) + '"';
+      i = j + 1;
+    } else if (c === '/' && text[i + 1] === '/') {
+      const j = text.indexOf('\n', i);
+      const end = j < 0 ? text.length : j;
+      out += ' '.repeat(end - i);
+      i = end;
+    } else if (c === '/' && text[i + 1] === '*') {
+      const j = text.indexOf('*/', i + 2);
+      const end = j < 0 ? text.length : j + 2;
+      out += text.slice(i, end).replace(/[^\n]/g, ' ');
+      i = end;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
+export function addTask(text, taskJson) {
+  if (text.includes(`"${LABEL}"`)) return { text, changed: false };
+  const masked = mask(text);
+  const close = masked.lastIndexOf(']');
+  const open = masked.indexOf('[');
+  if (open < 0 || close < open) throw new Error('tasks.json is not a JSON array');
+  const inside = masked.slice(open + 1, close).replace(/\s/g, '');
+  const empty = inside === '' || inside === ',';
+  const trailingComma = /,\s*$/.test(masked.slice(open + 1, close));
+  const indented = taskJson.split('\n').map((l) => `  ${l}`).join('\n');
+  // Insert after the last non-blank character before the closing bracket.
+  let at = close;
+  while (at > open + 1 && /\s/.test(masked[at - 1])) at--;
+  const sep = empty || trailingComma ? '' : ',';
+  const insertion = `${sep}\n${indented}\n`;
+  return { text: text.slice(0, at) + insertion + text.slice(at), changed: true };
+}
+
+function main() {
+  const dir = zedConfigDir();
+  const file = join(dir, 'tasks.json');
+  const taskJson = JSON.stringify(TASK, null, 2);
+  if (!existsSync(file)) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, `[\n${taskJson.split('\n').map((l) => `  ${l}`).join('\n')}\n]\n`);
+    console.log(`created ${file} with the "${LABEL}" task`);
+    return;
+  }
+  const before = readFileSync(file, 'utf8');
+  let result;
+  try {
+    result = addTask(before, taskJson);
+  } catch (error) {
+    console.log(`could not edit ${file} (${error.message}); add this task by hand:\n${taskJson}`);
+    return;
+  }
+  if (!result.changed) {
+    console.log(`${file} already has the "${LABEL}" task`);
+    return;
+  }
+  copyFileSync(file, `${file}.bak`);
+  writeFileSync(file, result.text);
+  console.log(`added the "${LABEL}" task to ${file} (backup: ${file}.bak)`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main();

@@ -1,0 +1,350 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { parseCurlArgs } from '../cli/lib/curl.mjs';
+import { firstRequest, makeSubstituter, parseDocument, requestAtRow } from '../cli/lib/document.mjs';
+import { decodeBody, finalHeaderBlock, renderResponse } from '../cli/lib/format.mjs';
+import { prettyJson } from '../cli/lib/json.mjs';
+import { scanCommand } from '../cli/lib/shell.mjs';
+
+const words = (src, opts) => {
+  const r = scanCommand(src, 0, opts);
+  assert.deepEqual(r.errors.map((e) => e.message), [], `unexpected errors for ${src}`);
+  return r.words;
+};
+const errorsOf = (src) => scanCommand(src).errors.map((e) => e.message);
+
+describe('shell word splitting', () => {
+  it('handles the quoting browsers produce', () => {
+    assert.deepEqual(words(`curl 'https://x/a?b=1&c=2' -H 'a: "q"'`), ['curl', 'https://x/a?b=1&c=2', '-H', 'a: "q"']);
+    assert.deepEqual(words(`curl "a \\"b\\" \\$c \\\\ \\x"`), ['curl', 'a "b" $c \\ \\x']);
+    assert.deepEqual(words(`curl a'b c'"d"\\ e`), ['curl', 'ab cd e']);
+  });
+
+  it('joins backslash-newline continuations (LF and CRLF)', () => {
+    assert.deepEqual(words('curl \\\n  -H x \\\r\n  url'), ['curl', '-H', 'x', 'url']);
+    assert.deepEqual(words('curl ab\\\ncd'), ['curl', 'abcd']);
+  });
+
+  it("decodes $'…' like bash", () => {
+    assert.deepEqual(words(`curl $'it\\'s\\n\\t\\\\ \\u00e9 \\x41\\101 \\U0001F600 \\cA'`), [
+      'curl',
+      "it's\n\t\\ é AA 😀 \x01",
+    ]);
+    assert.deepEqual(words(`curl $'\\xc3\\xa9'`), ['curl', 'é']); // raw UTF-8 bytes
+    assert.match(errorsOf(`curl $'\\xff'`)[0], /not valid UTF-8/);
+  });
+
+  it('ends the command at an unquoted newline or a comment', () => {
+    const src = "curl a 'multi\nline' b\nnext line";
+    const r = scanCommand(src);
+    assert.deepEqual(r.words, ['curl', 'a', 'multi\nline', 'b']);
+    assert.equal(src[r.end], '\n');
+    assert.equal(src.slice(r.end + 1), 'next line');
+    assert.deepEqual(scanCommand('curl a # comment \\\ncurl b').words, ['curl', 'a']);
+    assert.deepEqual(words('curl a#b'), ['curl', 'a#b']);
+  });
+
+  it('expands a leading ~ only when given a home directory', () => {
+    assert.deepEqual(words('curl --cacert ~/ca.pem x~y', { home: '/h' }), ['curl', '--cacert', '/h/ca.pem', 'x~y']);
+    assert.deepEqual(words('curl ~/ca.pem'), ['curl', '~/ca.pem']);
+  });
+
+  it('refuses expansions, substitutions and operators, once each', () => {
+    for (const [src, re] of [
+      ['curl $HOME', /expansion "\$HOME"/],
+      ['curl "${TOKEN}"', /expansion "\$\{TOKEN\}"/],
+      ['curl x/$(id; rm -rf /)', /expansion "\$\(id; rm -rf \/\)"/],
+      ['curl `id`', /backticks/],
+      ['curl "a`id`"', /backticks/],
+      ['curl a; rm -rf /', /operator ";"/],
+      ['curl a | sh', /operator "\|"/],
+      ['curl a && b', /operator "&&"/],
+      ['curl a > f', /operator ">"/],
+      ['curl a 2>&1', /operator ">&"/],
+      ['curl (a)', /operator "\("/],
+      ["curl 'unterminated", /unterminated single quote/],
+      ['curl "unterminated', /unterminated double quote/],
+      ["curl $'unterminated", /unterminated \$'…'/],
+    ]) {
+      const errors = errorsOf(src);
+      assert.ok(errors.some((e) => re.test(e)), `${src}: ${errors}`);
+    }
+    assert.equal(errorsOf('curl x/$(id; rm -rf /)').length, 1);
+  });
+
+  it('keeps metacharacters inside quotes literal', () => {
+    assert.deepEqual(words(`curl '$(id)' $'$(id)' "\\$(id)" '\`id\`' 'a;b|c&&d>e'`), [
+      'curl', '$(id)', '$(id)', '$(id)', '`id`', 'a;b|c&&d>e',
+    ]);
+  });
+});
+
+describe('curl option checks', () => {
+  const ok = (args, opts) => {
+    const r = parseCurlArgs(args, opts);
+    assert.deepEqual(r.errors, []);
+    return r;
+  };
+
+  it('accepts Chrome and Firefox output', () => {
+    const r = ok(['https://x/', '-H', 'accept: */*', '-b', 'a=b; c=d', '--data-raw', '{"a":1}', '--compressed']);
+    assert.equal(r.method, 'POST');
+    assert.equal(r.url, 'https://x/');
+    assert.deepEqual(r.args.slice(-2), ['--url', 'https://x/']);
+    assert.equal(ok(['https://x/', '--compressed', '-X', 'POST', '-H', 'A: b']).method, 'POST');
+  });
+
+  it('splits bundled short options and attached values', () => {
+    const r = ok(['-sSLXPOST', '-H"x: 1"', '-m5', 'http://x']);
+    assert.ok(r.args.includes('-L'));
+    assert.deepEqual(r.args.slice(r.args.indexOf('-X'), r.args.indexOf('-X') + 2), ['-X', 'POST']);
+    assert.ok(r.hasMaxTime && r.followsRedirects);
+    assert.ok(!r.args.includes('-s') && !r.args.includes('-S'));
+  });
+
+  it('works out the method like curl does', () => {
+    assert.equal(ok(['http://x']).method, 'GET');
+    assert.equal(ok(['-d', 'a=1', 'http://x']).method, 'POST');
+    assert.equal(ok(['-G', '-d', 'a=1', 'http://x']).method, 'GET');
+    assert.equal(ok(['-I', 'http://x']).method, 'HEAD');
+    assert.equal(ok(['-F', 'a=b', 'http://x']).method, 'POST');
+    assert.equal(ok(['-X', 'patch', 'http://x']).method, 'PATCH');
+  });
+
+  it('sends -X HEAD as --head', () => {
+    const r = ok(['-X', 'HEAD', 'http://x']);
+    assert.ok(r.args.includes('--head') && !r.args.includes('-X'));
+    assert.match(r.warnings.join(), /--head/);
+  });
+
+  it('drops output options with a note', () => {
+    const r = ok(['-o', 'out.json', '-D', 'h.txt', '-w', '%{http_code}', '-O', '-i', '-v', 'http://x']);
+    assert.deepEqual(r.args, ['--url', 'http://x']);
+    assert.equal(r.warnings.length, 4);
+  });
+
+  it('refuses options that write files, read config or add transfers', () => {
+    for (const args of [
+      ['-K', 'cfg', 'http://x'],
+      ['-c', 'jar', 'http://x'],
+      ['--libcurl', 'x.c', 'http://x'],
+      ['--trace', 't', 'http://x'],
+      ['--next', 'http://y'],
+      ['-Z', 'http://x'],
+      ['--variable', 'h@/etc/passwd', 'http://x'],
+      ['-n', 'http://x'],
+      ['--frobnicate', 'http://x'],
+      ['-%', 'http://x'],
+    ]) {
+      assert.ok(parseCurlArgs(args).errors.length > 0, args.join(' '));
+    }
+  });
+
+  it('refuses local file reads unless allowed', () => {
+    const cases = [
+      ['-d', '@/etc/passwd'],
+      ['--data-binary', '@file'],
+      ['--json', '@f.json'],
+      ['--data-urlencode', 'name@file'],
+      ['--data-urlencode', '@file'],
+      ['-F', 'upload=@file.png'],
+      ['-F', 'text=<file.txt'],
+      ['-H', '@headers.txt'],
+      ['-b', 'cookies.txt'],
+      ['-T', 'file'],
+      ['--url-query', '+a@file'],
+    ];
+    for (const extra of cases) {
+      const r = parseCurlArgs([...extra, 'http://x']);
+      assert.match(r.errors.join(), /local file/, extra.join(' '));
+      assert.deepEqual(parseCurlArgs([...extra, 'http://x'], { allowFileReads: true }).errors, [], extra.join(' '));
+    }
+    // Not file reads:
+    ok(['--data-raw', '@literal', '--data-urlencode', 'a=b@c', '-F', 'a=b', '-b', 'k=v', 'http://x']);
+  });
+
+  it('needs exactly one URL', () => {
+    assert.match(parseCurlArgs(['-H', 'a: b']).errors.join(), /no URL/);
+    assert.match(parseCurlArgs(['http://a', 'http://b']).errors.join(), /2 URLs/);
+    assert.match(parseCurlArgs(['--url', 'http://a', 'http://b']).errors.join(), /2 URLs/);
+    assert.deepEqual(ok(['--', '-weird']).args, ['--url', '-weird']);
+  });
+
+  it('accepts --no-<flag> for boolean options only', () => {
+    ok(['--no-compressed', '--no-keepalive', 'http://x']);
+    assert.ok(parseCurlArgs(['--no-header', 'x', 'http://x']).errors.length);
+  });
+});
+
+describe('document model', () => {
+  const doc = `@host = localhost:1
+@base = http://{{host}}/api
+
+### one
+# @name first
+GET {{base}}/a HTTP/1.1
+Accept: application/json
+# X-Off: 1
+
+### two
+POST {{base}}/b
+Content-Type: application/json
+
+{
+  "a": 1,
+
+  "b": "# not a comment"
+}
+
+
+### three
+curl 'http://x/c' \\
+  -H 'a: b' --data-raw '{
+  "multi": "line"
+}'
+# between
+curl http://x/d
+GET http://x/e
+X-A: 1
+{"direct": true}
+###
+https://example.com/bare
+
+POST http://x/f
+X: y
+
+GET http://x/g
+`;
+  const parsed = parseDocument(doc);
+  const kinds = parsed.blocks.map((b) => `${b.kind}@${b.startLine}-${b.endLine}`);
+
+  it('splits blocks like the grammar does', () => {
+    assert.deepEqual(kinds, [
+      'variable@0-0', 'variable@1-1', 'separator@3-3', 'comment@4-4', 'request@5-7',
+      'separator@9-9', 'request@10-17', 'separator@20-20', 'curl@21-24', 'comment@25-25',
+      'curl@26-26', 'request@27-29', 'separator@30-30', 'request@31-31', 'request@33-34',
+      'request@36-36',
+    ]);
+  });
+
+  it('parses request parts', () => {
+    const [a, b] = parsed.blocks.filter((x) => x.kind === 'request');
+    assert.equal(a.method, 'GET');
+    assert.equal(a.version, 'HTTP/1.1');
+    assert.deepEqual(a.headers, [['Accept', 'application/json']]);
+    assert.equal(a.body, null);
+    assert.equal(b.body, '{\n  "a": 1,\n\n  "b": "# not a comment"\n}');
+    const direct = parsed.blocks.find((x) => x.kind === 'request' && x.url === 'http://x/e');
+    assert.equal(direct.body, '{"direct": true}');
+    const bare = parsed.blocks.find((x) => x.url === 'https://example.com/bare');
+    assert.equal(bare.method, 'GET');
+    const f = parsed.blocks.find((x) => x.url === 'http://x/f');
+    assert.equal(f.body, null, 'a following request line is not a body');
+  });
+
+  it('finds the request for a cursor row', () => {
+    const at = (row) => {
+      const b = requestAtRow(parsed, row);
+      return b && (b.url ?? b.text.split('\n')[0]);
+    };
+    assert.equal(at(5), '{{base}}/a');
+    assert.equal(at(7), '{{base}}/a');
+    assert.equal(at(3), '{{base}}/a', 'separator line: first request below in its section');
+    assert.equal(at(8), '{{base}}/a', 'blank line after a request: the request above');
+    assert.equal(at(14), '{{base}}/b', 'inside the body');
+    assert.equal(at(23), "curl 'http://x/c' \\", 'inside a multi-line curl');
+    assert.equal(at(25), "curl 'http://x/c' \\", 'comment between: the one above');
+    assert.equal(at(26), 'curl http://x/d');
+    assert.equal(at(0), null, 'no request before the first separator');
+  });
+
+  it('resolves variables, including nested and system ones', () => {
+    const vars = new Map([...parsed.variables, ['loop', '{{loop}}']]);
+    const { substitute, unresolved } = makeSubstituter(vars, {
+      now: () => new Date('2026-12-10T21:03:04Z'),
+      random: () => 0.5,
+      uuid: () => 'uuid-1',
+    });
+    assert.equal(substitute('{{base}}/x'), 'http://localhost:1/api/x');
+    assert.equal(substitute('{{ host }}'), 'localhost:1');
+    assert.equal(substitute('{{$timestamp}} {{$isoTimestamp}} {{$guid}} {{$randomInt 10 20}}'),
+      '1796936584 2026-12-10T21:03:04.000Z uuid-1 15');
+    assert.equal(substitute('{{$datetime rfc1123}}'), 'Thu, 10 Dec 2026 21:03:04 GMT');
+    assert.equal(substitute('{{missing}} {{loop}} {{$processEnv HOME}}'), '{{missing}} {{loop}} {{$processEnv HOME}}');
+    assert.deepEqual([...unresolved].sort(), ['$processEnv HOME', 'loop', 'missing']);
+  });
+
+  it('reports malformed requests', () => {
+    const r = parseDocument('GET http://x\nnot a header\n').blocks[0];
+    assert.match(r.problems[0], /expected a header/);
+    const r2 = parseDocument('GET http://x extra words\n').blocks[0];
+    assert.match(r2.problems[0], /expected "METHOD URL/);
+  });
+
+  it('first request in a selection', () => {
+    const sel = parseDocument('# hi\n\nGET http://x/1\n\n###\ncurl http://x/2\n');
+    const { block, count } = firstRequest(sel);
+    assert.equal(block.url, 'http://x/1');
+    assert.equal(count, 2);
+  });
+});
+
+describe('JSON re-indenting', () => {
+  it('keeps numbers and strings exactly', () => {
+    assert.equal(
+      prettyJson('{"id":12345678901234567890,"p":1.10,"e":1E+400,"s":"caf\\u00e9 \\"q\\"","d":{"a":1,"a":2}}'),
+      '{\n  "id": 12345678901234567890,\n  "p": 1.10,\n  "e": 1E+400,\n  "s": "caf\\u00e9 \\"q\\"",\n  "d": {\n    "a": 1,\n    "a": 2\n  }\n}',
+    );
+  });
+
+  it('handles empty containers, scalars, BOM and whitespace', () => {
+    assert.equal(prettyJson(' [ {}, [], null, true ] \n'), '[\n  {},\n  [],\n  null,\n  true\n]');
+    assert.equal(prettyJson('﻿"x"'), '"x"');
+    assert.equal(prettyJson('42'), '42');
+  });
+
+  it('rejects what is not JSON', () => {
+    for (const bad of ['{"a":1', '{a:1}', "{'a':1}", '[1,]', '[01]', '{"a":1} x', '"\u0001"', '"\\q"', '', 'nul']) {
+      assert.equal(prettyJson(bad), null, bad);
+    }
+    assert.equal(prettyJson('['.repeat(600) + ']'.repeat(600)), null, 'too deep');
+  });
+});
+
+describe('response formatting', () => {
+  it('takes the final header block after redirects and 100 Continue', () => {
+    const block = finalHeaderBlock(
+      'HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 302 Found\r\nLocation: /b\r\n\r\nHTTP/2 200\r\ncontent-type: text/plain\r\n folded\r\n\r\n',
+    );
+    assert.equal(block.statusLine, 'HTTP/2 200');
+    assert.deepEqual(block.headers, ['content-type: text/plain']);
+    assert.equal(block.dropped, 1);
+  });
+
+  it('decodes by charset and detects binary', () => {
+    assert.equal(decodeBody(Buffer.from([0x63, 0xe9]), 'text/plain; charset=iso-8859-1'), 'cé');
+    assert.equal(decodeBody(Buffer.from([0x89, 0x50, 0x00]), 'image/png'), null);
+    assert.equal(decodeBody(Buffer.from([0xff, 0xfe, 0x00]), ''), null);
+    assert.equal(decodeBody(Buffer.from('{"a":1}'), ''), '{"a":1}');
+    assert.equal(decodeBody(Buffer.from('<svg/>'), 'image/svg+xml'), '<svg/>');
+  });
+
+  it('keeps notes and values on their comment lines', () => {
+    const doc = renderResponse({
+      method: 'GET',
+      url: 'http://x/\nHTTP/1.1 200 OK',
+      result: {
+        meta: { httpCode: 200, timeMs: 5, redirects: 0, contentType: 'text/plain' },
+        headersText: 'HTTP/1.1 200 OK\r\nx: y\r\n\r\n',
+        body: Buffer.from('hi\n'),
+        wallMs: 5,
+      },
+      notes: ['two\nlines'],
+      now: new Date(2026, 11, 10, 21, 3, 4),
+      maxDisplayBytes: 1000,
+      saveBody: () => '/tmp/x',
+    });
+    assert.equal(doc, '# GET http://x/ HTTP/1.1 200 OK → 200 OK · 5 ms · 3 B · 2026-12-10 21:03:04\n# note: two lines\nHTTP/1.1 200 OK\nx: y\n\nhi\n');
+  });
+});

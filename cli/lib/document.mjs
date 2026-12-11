@@ -1,0 +1,335 @@
+// Splits a scratch file into blocks with the same rules as the tree-sitter
+// grammar (grammar/grammar.js), so "the request under the cursor" means the
+// same thing to the CLI as to the editor's highlighting and gutter buttons.
+
+import { scanCommand } from './shell.mjs';
+
+export const METHODS = [
+  'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'TRACE',
+  'CONNECT', 'QUERY', 'PROPFIND', 'PROPPATCH', 'MKCOL', 'COPY', 'MOVE',
+  'LOCK', 'UNLOCK', 'REPORT', 'SEARCH', 'PURGE',
+];
+
+const RE = {
+  blank: /^[ \t]*$/,
+  separator: /^[ \t]*###/,
+  comment: /^[ \t]*(#|\/\/)/,
+  variable: /^[ \t]*@([A-Za-z_][A-Za-z0-9_.-]*)[ \t]*=(.*)$/,
+  curl: /^[ \t]*curl([ \t]|\\\r?$)/,
+  requestLine: new RegExp(`^[ \\t]*(${METHODS.join('|')})[ \\t]+(\\S+)(?:[ \\t]+(HTTP\\/[0-9](?:\\.[0-9])?))?[ \\t]*$`),
+  methodStart: new RegExp(`^[ \\t]*(${METHODS.join('|')})[ \\t]`),
+  bareUrl: /^[ \t]*(https?:\/\/\S*)[ \t]*$/,
+  bareUrlStart: /^[ \t]*https?:\/\//,
+  header: /^[ \t]*([A-Za-z0-9!$%&'*+.^_`|~-]+)[ \t]*:[ \t]*(.*?)[ \t]*$/,
+  headerNameStart: /^[ \t]*[A-Za-z0-9!$%&'*+.^_`|~-]/,
+  status: /^[ \t]*HTTP\/[0-9](\.[0-9])?[ \t]+[1-5][0-9][0-9]/,
+};
+
+/** True if a line would start a new block at the top level of a file. */
+function startsBlock(line) {
+  return (
+    RE.separator.test(line) ||
+    RE.comment.test(line) ||
+    RE.variable.test(line) ||
+    /^[ \t]*@/.test(line) ||
+    RE.curl.test(line) ||
+    RE.methodStart.test(line) ||
+    RE.bareUrlStart.test(line)
+  );
+}
+
+/**
+ * Split text into lines, remembering each line's start offset.
+ * A trailing "\r" is removed from each line.
+ */
+function splitLines(text) {
+  const lines = [];
+  const offsets = [];
+  let start = 0;
+  for (;;) {
+    const nl = text.indexOf('\n', start);
+    const end = nl < 0 ? text.length : nl;
+    let line = text.slice(start, end);
+    if (line.endsWith('\r')) line = line.slice(0, -1);
+    lines.push(line);
+    offsets.push(start);
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  return { lines, offsets };
+}
+
+function lineAt(offsets, offset) {
+  let lo = 0;
+  let hi = offsets.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (offsets[mid] <= offset) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+/**
+ * @typedef {{ kind: 'curl', startLine: number, endLine: number, text: string }} CurlBlock
+ * @typedef {{ kind: 'request', startLine: number, endLine: number, text: string,
+ *             method: string, url: string, version?: string,
+ *             headers: [string, string][], body: string | null,
+ *             problems: string[] }} RequestBlock
+ * @typedef {{ kind: 'variable', startLine: number, endLine: number, name: string, value: string }} VariableBlock
+ * @typedef {{ kind: 'separator' | 'comment' | 'invalid' | 'response', startLine: number, endLine: number, text: string }} OtherBlock
+ */
+
+/**
+ * Parse a whole document (or a selection, or one captured request).
+ * Lines are 0-based; endLine is inclusive.
+ */
+export function parseDocument(text) {
+  const { lines, offsets } = splitLines(text);
+  const blocks = [];
+  const variables = new Map();
+  let n = 0;
+
+  while (n < lines.length) {
+    const line = lines[n];
+    if (RE.blank.test(line)) {
+      n++;
+      continue;
+    }
+    if (RE.separator.test(line)) {
+      blocks.push({ kind: 'separator', startLine: n, endLine: n, text: line });
+      n++;
+      continue;
+    }
+    if (RE.comment.test(line)) {
+      blocks.push({ kind: 'comment', startLine: n, endLine: n, text: line });
+      n++;
+      continue;
+    }
+    const v = RE.variable.exec(line);
+    if (v) {
+      const value = v[2].trim();
+      variables.set(v[1], value);
+      blocks.push({ kind: 'variable', startLine: n, endLine: n, name: v[1], value });
+      n++;
+      continue;
+    }
+    if (RE.curl.test(line)) {
+      // The command ends at the first newline that is not escaped or quoted.
+      const { end } = scanCommand(text, offsets[n]);
+      const endLine = Math.max(n, lineAt(offsets, end));
+      blocks.push({
+        kind: 'curl',
+        startLine: n,
+        endLine,
+        text: text.slice(offsets[n], end).replace(/\r$/, ''),
+      });
+      n = endLine + 1;
+      continue;
+    }
+    if (RE.methodStart.test(line) || RE.bareUrlStart.test(line)) {
+      const block = parseRequest(lines, n);
+      blocks.push(block);
+      n = block.endLine + 1;
+      continue;
+    }
+    if (RE.status.test(line)) {
+      // A response document runs to the end of the file.
+      blocks.push({ kind: 'response', startLine: n, endLine: lines.length - 1, text: lines.slice(n).join('\n') });
+      break;
+    }
+    blocks.push({ kind: 'invalid', startLine: n, endLine: n, text: line });
+    n++;
+  }
+  return { blocks, variables, lineCount: lines.length };
+}
+
+function parseRequest(lines, start) {
+  const problems = [];
+  const first = lines[start];
+  let method;
+  let url;
+  let version;
+  const m = RE.requestLine.exec(first);
+  if (m) {
+    [, method, url, version] = m;
+  } else {
+    const b = RE.bareUrl.exec(first);
+    if (b) {
+      method = 'GET';
+      url = b[1];
+    } else {
+      const parts = first.trim().split(/[ \t]+/);
+      method = RE.methodStart.test(first) ? parts[0] : 'GET';
+      url = RE.methodStart.test(first) ? parts[1] : parts[0];
+      problems.push(`line ${start + 1}: expected "METHOD URL [HTTP/version]", found ${JSON.stringify(first.trim())}`);
+    }
+  }
+
+  const headers = [];
+  let n = start + 1;
+  let lastContent = start;
+  // Header section: headers and comments, up to the first blank line.
+  while (n < lines.length) {
+    const line = lines[n];
+    if (RE.blank.test(line)) break;
+    if (RE.separator.test(line)) break;
+    if (RE.comment.test(line)) {
+      lastContent = n;
+      n++;
+      continue;
+    }
+    const h = RE.header.exec(line);
+    if (h) {
+      headers.push([h[1], h[2]]);
+      lastContent = n;
+      n++;
+      continue;
+    }
+    if (RE.curl.test(line) || RE.methodStart.test(line) || RE.bareUrlStart.test(line) || /^[ \t]*@/.test(line)) {
+      // The next request starts on the very next line.
+      return finish(null);
+    }
+    if (!RE.headerNameStart.test(line)) {
+      // A line that cannot be a header ({, [, <, …) starts the body directly.
+      return readBody(n);
+    }
+    problems.push(`line ${n + 1}: expected a header ("Name: value") or a blank line before the body, found ${JSON.stringify(line.trim())}`);
+    lastContent = n;
+    n++;
+  }
+  if (n >= lines.length || RE.separator.test(lines[n])) return finish(null);
+  // Blank line(s): a body follows unless the next non-blank line starts a block.
+  let next = n;
+  while (next < lines.length && RE.blank.test(lines[next])) next++;
+  if (next >= lines.length || startsBlock(lines[next])) return finish(null);
+  return readBody(next);
+
+  function readBody(from) {
+    let end = from;
+    let lastNonBlank = from;
+    while (end < lines.length && !RE.separator.test(lines[end])) {
+      if (!RE.blank.test(lines[end])) lastNonBlank = end;
+      end++;
+    }
+    lastContent = lastNonBlank;
+    const bodyLines = lines.slice(from, lastNonBlank + 1);
+    return finish(bodyLines.join('\n'));
+  }
+
+  function finish(body) {
+    if (body !== null) {
+      const included = /^[ \t]*<[ \t]+\S/.exec(body);
+      if (included) problems.push('request bodies loaded from a file ("< path") are not supported; paste the content instead');
+    }
+    return {
+      kind: 'request',
+      startLine: start,
+      endLine: lastContent,
+      text: lines.slice(start, lastContent + 1).join('\n'),
+      method: method.toUpperCase(),
+      url,
+      version,
+      headers,
+      body,
+      problems,
+    };
+  }
+}
+
+const SENDABLE = new Set(['request', 'curl']);
+
+/** The first request or curl block in a parsed document, and how many there are. */
+export function firstRequest(parsed) {
+  const sendable = parsed.blocks.filter((b) => SENDABLE.has(b.kind));
+  return { block: sendable[0] ?? null, count: sendable.length };
+}
+
+/**
+ * The request for a cursor row (0-based): the block containing the row, else
+ * the closest one above it within the same `###` section, else the first one
+ * below it within that section.
+ */
+export function requestAtRow(parsed, row) {
+  const { blocks } = parsed;
+  const containing = blocks.find((b) => b.startLine <= row && row <= b.endLine);
+  if (containing && SENDABLE.has(containing.kind)) return containing;
+  let sectionStart = -1;
+  let sectionEnd = Infinity;
+  for (const b of blocks) {
+    if (b.kind !== 'separator') continue;
+    if (b.startLine <= row) sectionStart = b.startLine;
+    else if (b.startLine > row) {
+      sectionEnd = b.startLine;
+      break;
+    }
+  }
+  const inSection = blocks.filter(
+    (b) => SENDABLE.has(b.kind) && b.startLine > sectionStart && b.startLine < sectionEnd,
+  );
+  const above = inSection.filter((b) => b.startLine <= row).pop();
+  if (above) return above;
+  return inSection.find((b) => b.startLine > row) ?? null;
+}
+
+// ------------------------------------------------------------------ variables
+
+const VARIABLE_REF = /\{\{[ \t]*([^{}\r\n]*?)[ \t]*\}\}/g;
+
+/**
+ * Replace {{name}} references. File variables may refer to each other.
+ * A few REST Client system variables are supported: {{$guid}}, {{$uuid}},
+ * {{$timestamp}}, {{$isoTimestamp}}, {{$randomInt min max}},
+ * {{$datetime iso8601|rfc1123}}. Unknown references are left as they are
+ * and reported in `unresolved`.
+ */
+export function makeSubstituter(variables, { now = () => new Date(), random = Math.random, uuid } = {}) {
+  const unresolved = new Set();
+  const resolving = new Set();
+
+  const system = (expr) => {
+    const [name, ...args] = expr.split(/[ \t]+/);
+    switch (name) {
+      case '$guid':
+      case '$uuid':
+        return uuid ? uuid() : globalThis.crypto.randomUUID();
+      case '$timestamp':
+        return String(Math.floor(now().getTime() / 1000));
+      case '$isoTimestamp':
+        return now().toISOString();
+      case '$datetime': {
+        const fmt = (args[0] ?? 'iso8601').replace(/^["']|["']$/g, '');
+        if (fmt === 'rfc1123') return now().toUTCString();
+        if (fmt === 'iso8601') return now().toISOString();
+        return undefined;
+      }
+      case '$randomInt': {
+        const min = Number.parseInt(args[0] ?? '0', 10);
+        const max = Number.parseInt(args[1] ?? '1000', 10);
+        if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return undefined;
+        return String(min + Math.floor(random() * (max - min)));
+      }
+      default:
+        return undefined;
+    }
+  };
+
+  const substitute = (text, depth = 0) =>
+    text.replace(VARIABLE_REF, (whole, expr) => {
+      if (expr.startsWith('$')) {
+        const value = system(expr);
+        if (value === undefined) unresolved.add(expr);
+        return value ?? whole;
+      }
+      if (!variables.has(expr) || resolving.has(expr) || depth > 20) {
+        unresolved.add(expr);
+        return whole;
+      }
+      resolving.add(expr);
+      const value = substitute(variables.get(expr), depth + 1);
+      resolving.delete(expr);
+      return value;
+    });
+
+  return { substitute: (text) => substitute(text), unresolved };
+}

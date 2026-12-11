@@ -1,0 +1,300 @@
+// Validation of a pasted curl command line (already split into words).
+//
+// Only options in the table below are accepted. They cover what browsers'
+// "Copy as cURL" emits plus the common hand-written ones. Options that
+// redirect curl's output are dropped (the response is shown in the editor
+// instead); options that write files, read config, chain extra transfers or
+// read local files into the request are refused (file reads can be allowed
+// with ZED_HTTP_ALLOW_FILE_READS=1). An unknown option is refused rather than
+// guessed at, because whether it takes a value changes how the rest of the
+// line is read.
+
+// [long names, short letter or '', takes value, policy]
+// Policies: pass, method, head, get, url, location, maxtime, quiet (drop
+// silently), output (drop with a note), proto (drop with a note: zed-http
+// enforces http/https), reject:<reason>, and the file-reading checks
+// data, urlencode, form, header, cookie, urlquery, upload.
+const TABLE = [
+  // request shape
+  [['request'], 'X', true, 'method'],
+  [['head'], 'I', false, 'head'],
+  [['get'], 'G', false, 'get'],
+  [['url'], '', true, 'url'],
+  [['header'], 'H', true, 'header'],
+  [['proxy-header'], '', true, 'header'],
+  [['user-agent'], 'A', true, 'pass'],
+  [['referer'], 'e', true, 'pass'],
+  [['cookie'], 'b', true, 'cookie'],
+  [['data', 'data-ascii', 'data-binary', 'json'], 'd', true, 'data'],
+  [['data-raw'], '', true, 'pass'],
+  [['data-urlencode'], '', true, 'urlencode'],
+  [['form'], 'F', true, 'form'],
+  [['form-string'], '', true, 'pass'],
+  [['form-escape'], '', false, 'pass'],
+  [['url-query'], '', true, 'urlquery'],
+  [['path-as-is', 'globoff', 'request-target-literal'], 'g', false, 'pass'],
+  [['request-target'], '', true, 'pass'],
+  [['compressed', 'tr-encoding', 'raw', 'ignore-content-length'], '', false, 'pass'],
+  // auth
+  [['user'], 'u', true, 'pass'],
+  [['proxy-user'], 'U', true, 'pass'],
+  [['basic', 'digest', 'ntlm', 'ntlm-wb', 'negotiate', 'anyauth', 'sasl-ir'], '', false, 'pass'],
+  [['oauth2-bearer', 'aws-sigv4', 'login-options', 'sasl-authzid', 'delegation', 'service-name'], '', true, 'pass'],
+  [['disallow-username-in-url'], '', false, 'pass'],
+  // redirects, timeouts, retries
+  [['location', 'location-trusted'], 'L', false, 'location'],
+  [['max-redirs', 'connect-timeout', 'expect100-timeout', 'retry', 'retry-delay', 'retry-max-time', 'keepalive-time', 'happy-eyeballs-timeout-ms'], '', true, 'pass'],
+  [['max-time'], 'm', true, 'maxtime'],
+  [['post301', 'post302', 'post303', 'retry-all-errors', 'retry-connrefused', 'no-keepalive', 'tcp-nodelay', 'tcp-fastopen', 'no-buffer', 'junk-session-cookies', 'fail', 'fail-with-body', 'fail-early'], '', false, 'pass'],
+  [['no-buffer'], 'N', false, 'pass'],
+  [['junk-session-cookies'], 'j', false, 'pass'],
+  [['fail'], 'f', false, 'pass'],
+  // protocol versions and TLS
+  [['http1.0'], '0', false, 'pass'],
+  [['http0.9', 'http1.1', 'http2', 'http2-prior-knowledge', 'http3', 'http3-only', 'tlsv1.0', 'tlsv1.1', 'tlsv1.2', 'tlsv1.3', 'ssl', 'ssl-reqd', 'ssl-allow-beast', 'ssl-no-revoke', 'ssl-revoke-best-effort', 'ssl-auto-client-cert', 'false-start', 'cert-status', 'no-alpn', 'no-npn', 'no-sessionid', 'proxy-insecure', 'proxytunnel', 'doh-insecure', 'suppress-connect-headers', 'haproxy-protocol', 'mptcp', 'ca-native', 'proxy-ca-native'], '', false, 'pass'],
+  [['insecure'], 'k', false, 'pass'],
+  [['tlsv1'], '1', false, 'pass'],
+  [['ipv4'], '4', false, 'pass'],
+  [['ipv6'], '6', false, 'pass'],
+  [['proxytunnel'], 'p', false, 'pass'],
+  [['cacert', 'capath', 'crlfile', 'cert-type', 'key', 'key-type', 'pass', 'pinnedpubkey', 'ciphers', 'tls13-ciphers', 'curves', 'tls-max', 'proxy-cacert', 'proxy-capath', 'proxy-cert', 'proxy-cert-type', 'proxy-key', 'proxy-key-type', 'proxy-pass', 'proxy-ciphers', 'proxy-tls13-ciphers', 'proxy-pinnedpubkey'], '', true, 'pass'],
+  [['cert'], 'E', true, 'pass'],
+  // connection routing
+  [['proxy'], 'x', true, 'pass'],
+  [['preproxy', 'noproxy', 'socks4', 'socks4a', 'socks5', 'socks5-hostname', 'socks5-gssapi-service', 'proxy-service-name', 'resolve', 'connect-to', 'interface', 'local-port', 'dns-servers', 'dns-interface', 'dns-ipv4-addr', 'dns-ipv6-addr', 'doh-url', 'unix-socket', 'abstract-unix-socket', 'limit-rate', 'max-filesize', 'haproxy-clientip', 'ip-tos', 'vlan-priority'], '', true, 'pass'],
+  [['proxy-basic', 'proxy-digest', 'proxy-ntlm', 'proxy-negotiate', 'proxy-anyauth'], '', false, 'pass'],
+  [['range'], 'r', true, 'pass'],
+  [['time-cond'], 'z', true, 'pass'],
+  [['speed-limit'], 'Y', true, 'pass'],
+  [['speed-time'], 'y', true, 'pass'],
+  // output: zed-http owns it
+  [['silent'], 's', false, 'quiet'],
+  [['show-error'], 'S', false, 'quiet'],
+  [['verbose'], 'v', false, 'quiet'],
+  [['include', 'show-headers'], 'i', false, 'quiet'],
+  [['progress-bar'], '#', false, 'quiet'],
+  [['no-progress-meter', 'styled-output', 'trace-time', 'trace-ids', 'xattr', 'clobber', 'no-clobber', 'create-dirs', 'remote-name-all', 'remote-header-name'], '', false, 'quiet'],
+  [['disable'], 'q', false, 'quiet'],
+  [['remote-time'], 'R', false, 'quiet'],
+  [['remote-header-name'], 'J', false, 'quiet'],
+  [['output'], 'o', true, 'output'],
+  [['dump-header'], 'D', true, 'output'],
+  [['write-out'], 'w', true, 'output'],
+  [['output-dir'], '', true, 'output'],
+  [['remote-name'], 'O', false, 'output'],
+  [['continue-at'], 'C', true, 'output'],
+  [['proto', 'proto-redir', 'proto-default'], '', true, 'proto'],
+  // refused
+  [['config'], 'K', true, 'reject:reads options from a file'],
+  [['cookie-jar'], 'c', true, 'reject:writes a file'],
+  [['libcurl', 'trace', 'trace-ascii', 'stderr', 'etag-save', 'hsts', 'alt-svc', 'ssl-sessions'], '', true, 'reject:writes a file'],
+  [['etag-compare', 'netrc-file'], '', true, 'reject:reads a local file'],
+  [['netrc-optional'], '', false, 'reject:reads ~/.netrc'],
+  [['netrc'], 'n', false, 'reject:reads ~/.netrc'],
+  [['upload-file'], 'T', true, 'upload'],
+  [['next'], ':', false, 'reject:would send more than one request'],
+  [['parallel', 'parallel-immediate'], 'Z', false, 'reject:would send more than one request'],
+  [['parallel-max'], '', true, 'reject:would send more than one request'],
+  [['variable'], '', true, 'reject:can read environment variables and files'],
+  [['manual'], 'M', false, 'reject:is not a request'],
+  [['help'], 'h', true, 'reject:is not a request'],
+  [['version'], 'V', false, 'reject:is not a request'],
+];
+
+const BY_LONG = new Map();
+const BY_SHORT = new Map();
+for (const [longs, short, arg, policy] of TABLE) {
+  for (const long of longs) {
+    if (!BY_LONG.has(long)) BY_LONG.set(long, { name: `--${long}`, arg, policy });
+  }
+  if (short) BY_SHORT.set(short, { name: `-${short}`, arg, policy, long: `--${longs[0]}` });
+}
+
+const FILE_READ_CHECKS = {
+  data: (v) => v.startsWith('@'),
+  urlencode: (v) => /^[^=@]*@/.test(v),
+  urlquery: (v) => /^\+?[^=@]*@/.test(v),
+  form: (v) => /^[^=]*=[ \t]*[@<]/.test(v),
+  header: (v) => v.startsWith('@'),
+  cookie: (v) => !v.includes('='),
+  upload: () => true,
+};
+
+/**
+ * @param {string[]} words  words after `curl`
+ * @param {{ allowFileReads?: boolean }} [options]
+ */
+export function parseCurlArgs(words, options = {}) {
+  const args = [];
+  const urls = [];
+  const warnings = [];
+  const errors = [];
+  let method = null;
+  let head = false;
+  let get = false;
+  let hasData = false;
+  let hasForm = false;
+  let hasUpload = false;
+  let hasMaxTime = false;
+  let followsRedirects = false;
+
+  const handle = (spec, shown, value) => {
+    const policy = spec.policy;
+    if (policy.startsWith('reject:')) {
+      errors.push(`curl option ${shown} is not supported: it ${policy.slice(7)}`);
+      return;
+    }
+    if (policy in FILE_READ_CHECKS && FILE_READ_CHECKS[policy](value ?? '')) {
+      if (!options.allowFileReads) {
+        errors.push(
+          `curl option ${shown} ${JSON.stringify(truncate(value ?? '', 40))} would read a local file; ` +
+            'set ZED_HTTP_ALLOW_FILE_READS=1 to allow that',
+        );
+        return;
+      }
+    }
+    switch (policy) {
+      case 'quiet':
+        return;
+      case 'output':
+        warnings.push(`ignored ${shown}${value !== undefined ? ` ${truncate(value, 40)}` : ''}: the response is shown here instead`);
+        return;
+      case 'proto':
+        warnings.push(`ignored ${shown}: zed-http only allows http and https`);
+        return;
+      case 'url':
+        urls.push(value);
+        return;
+      case 'method':
+        method = value;
+        break;
+      case 'head':
+        head = true;
+        break;
+      case 'get':
+        get = true;
+        break;
+      case 'location':
+        followsRedirects = true;
+        break;
+      case 'maxtime':
+        hasMaxTime = true;
+        break;
+      case 'data':
+      case 'urlencode':
+        hasData = true;
+        break;
+      case 'form':
+        hasForm = true;
+        break;
+      case 'upload':
+        hasUpload = true;
+        break;
+      default:
+        if (shown === '--data-raw') hasData = true;
+        if (shown === '--form-string') hasForm = true;
+    }
+    args.push(spec.canonical ?? shown);
+    if (spec.arg) args.push(value);
+  };
+
+  let i = 0;
+  let endOfOptions = false;
+  while (i < words.length) {
+    const word = words[i++];
+    if (endOfOptions || !word.startsWith('-') || word === '-') {
+      urls.push(word);
+      continue;
+    }
+    if (word === '--') {
+      endOfOptions = true;
+      continue;
+    }
+    if (word.startsWith('--')) {
+      let name = word.slice(2);
+      let spec = BY_LONG.get(name);
+      // Boolean options can be negated with --no-<name>.
+      if (!spec && name.startsWith('no-')) {
+        const base = BY_LONG.get(name.slice(3));
+        if (base && !base.arg) spec = { ...base, name: word };
+      }
+      if (!spec) {
+        errors.push(`curl option ${word} is not supported by zed-http`);
+        if (word.includes('=')) continue;
+        continue;
+      }
+      let value;
+      if (spec.arg) {
+        if (i >= words.length) {
+          errors.push(`curl option ${word} needs a value`);
+          break;
+        }
+        value = words[i++];
+      }
+      handle({ ...spec, canonical: word }, word, value);
+      continue;
+    }
+    // Short options, possibly bundled: -sSL, -XPOST, -H'…'
+    let j = 1;
+    while (j < word.length) {
+      const letter = word[j];
+      const spec = BY_SHORT.get(letter);
+      if (!spec) {
+        errors.push(`curl option -${letter} (in ${word}) is not supported by zed-http`);
+        break;
+      }
+      if (spec.arg) {
+        let value = word.slice(j + 1);
+        if (value === '') {
+          if (i >= words.length) {
+            errors.push(`curl option -${letter} needs a value`);
+            break;
+          }
+          value = words[i++];
+        }
+        handle({ ...spec, canonical: spec.name }, `-${letter}`, value);
+        break;
+      }
+      handle({ ...spec, canonical: spec.name }, `-${letter}`, undefined);
+      j++;
+    }
+  }
+
+  if (urls.length === 0) errors.push('the curl command has no URL');
+  if (urls.length > 1) {
+    errors.push(`the curl command has ${urls.length} URLs (${urls.map((u) => truncate(u, 30)).join(', ')}); zed-http sends one request at a time`);
+  }
+
+  let effectiveMethod;
+  if (method) effectiveMethod = method.toUpperCase();
+  else if (head) effectiveMethod = 'HEAD';
+  else if (get) effectiveMethod = 'GET';
+  else if (hasUpload) effectiveMethod = 'PUT';
+  else if (hasData || hasForm) effectiveMethod = 'POST';
+  else effectiveMethod = 'GET';
+
+  // `-X HEAD` makes curl wait for a body that never comes; send it as --head.
+  if (method && method.toUpperCase() === 'HEAD' && !head) {
+    const at = args.findIndex((a, k) => (a === '-X' || a === '--request') && args[k + 1] === method);
+    if (at >= 0) args.splice(at, 2, '--head');
+    warnings.push('sent -X HEAD as --head so curl does not wait for a body');
+  }
+
+  // The URL goes last, as --url, so a value that starts with "-" can never be
+  // read as an option.
+  if (urls.length === 1) args.push('--url', urls[0]);
+
+  return {
+    args,
+    url: urls[0],
+    method: effectiveMethod,
+    warnings,
+    errors,
+    hasMaxTime,
+    followsRedirects,
+  };
+}
+
+function truncate(s, n) {
+  return s.length > n ? `${s.slice(0, n - 1)}…` : s;
+}

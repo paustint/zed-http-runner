@@ -1,0 +1,38 @@
+# Try zed-http-runner. Start the local demo server first, in a terminal:
+#   node scripts/demo-server.mjs
+# Then click the run button in the gutter next to any request below.
+
+@base = http://127.0.0.1:8787
+
+### Plain GET with a variable
+GET {{base}}/echo?hello=world
+Accept: application/json
+
+### POST a JSON body
+POST {{base}}/echo
+Content-Type: application/json
+
+{
+  "name": "widget",
+  "id": 12345678901234567890
+}
+
+### A pasted "Copy as cURL" (Chrome style)
+curl 'http://127.0.0.1:8787/echo?from=chrome' \
+  -H 'accept: application/json, text/plain, */*' \
+  -H 'content-type: application/json' \
+  -b 'session=abc123; theme=dark' \
+  --data-raw $'{"note":"it\'s here"}' \
+  --compressed
+
+### Errors are shown too
+GET {{base}}/status/404
+
+### Redirects are followed for plain requests
+GET {{base}}/redirect/2
+
+### Binary bodies are saved to a file
+GET {{base}}/png
+
+### Connection failure (nothing listens on port 9)
+curl http://127.0.0.1:9/
