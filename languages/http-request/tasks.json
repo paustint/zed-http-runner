@@ -1,0 +1,14 @@
+[
+  {
+    "label": "HTTP: send request",
+    "command": "\"$HOME/.local/bin/zed-http\" send",
+    "tags": ["http-request"],
+    "use_new_terminal": false,
+    "allow_concurrent_runs": true,
+    "reveal": "never",
+    "hide": "on_success",
+    "save": "current",
+    "show_summary": true,
+    "show_command": true
+  }
+]

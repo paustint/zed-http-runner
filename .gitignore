@@ -8,3 +8,4 @@ node_modules/
 /tmp/
 grammar/build/
 grammar/*.wasm
+/extension.toml

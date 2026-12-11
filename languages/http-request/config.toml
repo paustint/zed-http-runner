@@ -1,0 +1,7 @@
+name = "HTTP Request"
+grammar = "http_request"
+path_suffixes = ["http", "rest"]
+line_comments = ["# ", "// "]
+tab_size = 2
+# Extensionless files whose first line is a curl command or a request line.
+first_line_pattern = "^(curl\\s|(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) https?://)"

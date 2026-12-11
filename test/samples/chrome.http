@@ -20,6 +20,6 @@ curl 'https://api.example.com/v1/items?limit=20&cursor=abc%3D%3D' \
 # Body with a single quote and a newline: Chrome switches to $'...'
 curl 'https://api.example.com/v1/notes' \
   -H 'content-type: application/json' \
-  --data-raw $'{"note":"it\'s here\\nline two","emoji":"é"}'
+  --data-raw $'{"note":"it\'s here\\nline two","emoji":"\u00e9"}'
 
 curl 'https://api.example.com/v1/ping' -X 'HEAD' --compressed
