@@ -121,6 +121,7 @@ const PIECES = [
   'GET http://x/{a}/b\n',
   'GET {{host\n',
   'GET http://x/aw HTTP/1.1GET http://x/ax\n',
+  'curl http://x/bb 2>&1#note \\\nGET http://x/bc\n',
   'GET http://x/ay HTTP/1.1curl http://x/az\n',
   'GET http://x/ba HTTP/1.1/x\nX: y\n',
   'GET {{a}/b HTTP/1.1\n',

@@ -91,6 +91,9 @@ export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = nul
     const headersText = headersExceeded ? '' : await readFile(headerFile, 'utf8').catch(() => '');
     const bodySize = await stat(bodyFile).then((s) => s.size, () => 0);
     const body = await readPrefix(bodyFile, Math.min(bodySize, readLimit));
+    // The start and end of the body, for the modeline check before saving.
+    const bodyHead = body.subarray(0, 4096);
+    const bodyTail = bodySize > 4096 ? await readRange(bodyFile, bodySize - 4096, 4096) : body.subarray(Math.max(0, body.length - 4096));
     const { meta, rest } = splitWriteOut(run.stderr);
     return {
       exitCode: run.code,
@@ -101,6 +104,8 @@ export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = nul
       headersText,
       body,
       bodySize,
+      bodyHead,
+      bodyTail,
       // 63: curl's own --max-filesize (announced size over the cap).
       sizeExceeded: run.sizeExceeded || run.code === 63,
       headersExceeded,
@@ -141,6 +146,17 @@ function isAlive(pid) {
     return true;
   } catch (error) {
     return error.code === 'EPERM';
+  }
+}
+
+async function readRange(file, position, length) {
+  const handle = await open(file, 'r');
+  try {
+    const buf = Buffer.alloc(length);
+    const { bytesRead } = await handle.read(buf, 0, length, position);
+    return buf.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
   }
 }
 

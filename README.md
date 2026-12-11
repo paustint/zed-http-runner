@@ -239,6 +239,10 @@ shell):
   `--proto =http,https --proto-redir =http,https`, and without a controlling
   terminal, so it can never stop at an invisible password prompt
   (`-u user` without a password sends an empty one).
+- Editor modelines from a server (`-*- mode: … -*-`, `vim: …`) are defused
+  in the response tab (a zero-width space is inserted), and a body that
+  contains one, or starts with `#!`, is not saved to a file, so a server
+  cannot choose the language Zed uses for what it sent.
 - Request files do not inject HTML either: it would bring JavaScript's test
   runnables into a file of pasted text.
 - The response file has its own language ("HTTP Response") with no runnables
@@ -368,7 +372,7 @@ npm, git, curl, a C compiler, Rust, and cmake; it downloads wasi-sdk 34.
 
 1. `tree-sitter generate --abi 14` reproduces the committed `grammar/src`
    exactly.
-2. `tree-sitter test`: 45 corpus cases (Chrome and Firefox curl output,
+2. `tree-sitter test`: 46 corpus cases (Chrome and Firefox curl output,
    `$'…'`, continuations, operators, plain requests and bodies, separators,
    variables, CRLF, missing final newline, response documents). None
    contains an ERROR node.
@@ -530,6 +534,14 @@ in `test/`). The main ones:
     checks;
   - a failed copy of a saved body crashed and left a partial file (now a
     note in the response).
+- **pass 8** (Claude):
+  - Zed reads Emacs/Vim modelines (`-*- mode: python -*-`, `vim: ft=sh`,
+    5 lines at each end by default) and they override the extension, so a
+    server could pick the response tab's language through its reason
+    phrase, a header or the end of the body. Markers are now broken with a
+    zero-width space in the document's first and last 50 lines, and saved
+    bodies containing a modeline or `#!` line are not saved;
+  - `2>&1#note` split one curl command in the grammar.
 
 ## Layout
 

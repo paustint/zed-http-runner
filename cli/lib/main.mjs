@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { parseCurlArgs, parseSize } from './curl.mjs';
 import { firstRequest, makeSubstituter, parseDocument, requestAtRow } from './document.mjs';
 import { openInEditor, resolveEditor, which } from './editor.mjs';
-import { finalHeaderBlock, formatBytes, renderFailure, renderResponse } from './format.mjs';
+import { finalHeaderBlock, formatBytes, hasModelineMarker, renderFailure, renderResponse } from './format.mjs';
 import { runCurl } from './run.mjs';
 import { scanCommand } from './shell.mjs';
 
@@ -382,6 +382,14 @@ export async function main(argv, env, io = {}) {
           saveBody: async (ext) => {
           if (flags.print) return null;
           const path = join(responseDir, `response-body.${ext}`);
+          // A saved body is byte-exact, so an editor directive in it would
+          // pick its language in Zed (modelines, #!): don't save those.
+          const image = /^(png|jpg|gif|webp|avif|ico)$/.test(ext);
+          const ends = `${result.bodyHead.toString('latin1')}\n${result.bodyTail.toString('latin1')}`;
+          if (!image && hasModelineMarker(ends)) {
+            notes.push('the body was not saved: it contains an editor modeline or #! line, which would choose its language in Zed');
+            return null;
+          }
           const tmp = `${path}.${process.pid}.tmp`;
           try {
             mkdirSync(responseDir, { recursive: true, mode: 0o700 });

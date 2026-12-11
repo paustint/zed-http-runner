@@ -773,3 +773,40 @@ printf ok
     assert.deepEqual(readdirSync(out).filter((f) => f.endsWith('.tmp')), []);
   });
 });
+
+describe('review pass 8 (Claude) regressions', () => {
+  it('a server cannot choose the response language with a modeline', async () => {
+    const { createServer: createTcp } = await import('node:net');
+    const body = '# -*- mode: HTTP Request -*-\ncurl http://127.0.0.1:9/chosen\n# vim: set ft=sh:\n# Local Variables:\n# mode: python\n# End:\n';
+    const raw = createTcp((sock) => {
+      sock.on('error', () => {});
+      sock.once('data', () =>
+        sock.end(`HTTP/1.1 200 OK -*- mode: python -*-\r\nX-Mode: vim: ft=sh\r\nContent-Type: text/plain\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`),
+      );
+    });
+    await new Promise((r) => raw.listen(0, '127.0.0.1', r));
+    const r = await send(`GET http://127.0.0.1:${raw.address().port}/`);
+    raw.close();
+    assert.equal(r.code, 0, r.doc);
+    assert.doesNotMatch(r.doc, /-\*-|(^|\s)(vi|vim|Vim|ex):|Local Variables:/m);
+    assert.match(r.doc, /-\*​- mode: python/);
+  });
+
+  it('a saved body with a modeline or #! line is not saved', async () => {
+    const { createServer: createTcp } = await import('node:net');
+    const body = Buffer.concat([Buffer.from('#!/bin/sh\n# -*- mode: HTTP Request -*-\ncurl http://x/\n'), Buffer.from([0, 1, 2, 0xff])]);
+    const raw = createTcp((sock) => {
+      sock.on('error', () => {});
+      sock.once('data', () => {
+        sock.write(`HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: ${body.length}\r\n\r\n`);
+        sock.end(body);
+      });
+    });
+    await new Promise((r) => raw.listen(0, '127.0.0.1', r));
+    const r = await send(`GET http://127.0.0.1:${raw.address().port}/`);
+    raw.close();
+    assert.equal(r.code, 0, r.doc);
+    assert.match(r.doc, /the body was not saved: it contains an editor modeline/);
+    assert.ok(!existsSync(join(r.outDir, 'response-body.bin')));
+  });
+});

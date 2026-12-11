@@ -49,6 +49,32 @@ export function commentLine(text) {
   return `# ${controlsToText(String(text).replace(/[\r\n]+/g, ' '))}`;
 }
 
+// Zed reads Emacs/Vim modelines (`-*- mode: python -*-`, `vim: ft=sh`) in
+// the first and last lines of a file (5 by default, `modeline_lines`), and
+// they override the file's language. A server must not be able to choose
+// the response tab's language (and with it, runnable ▶ buttons).
+const MODELINE_MARKERS = /-\*-|(^|\s)(vi|vim|Vim|ex):|Local Variables:|^#!/;
+const MODELINE_SCAN_LINES = 50;
+
+export function hasModelineMarker(text) {
+  return text.split(/\r?\n/).some((line) => MODELINE_MARKERS.test(line));
+}
+
+/** Break modeline markers with a zero-width space (display only). */
+export function neutralizeModelines(document) {
+  const lines = document.split('\n');
+  const fix = (line) =>
+    line
+      .replace(/-\*-/g, '-*\u200b-')
+      .replace(/(^|\s)(vi|vim|Vim|ex):/g, '$1$2\u200b:')
+      .replace(/Local Variables:/gi, (m) => `${m.slice(0, 5)}\u200b${m.slice(5)}`);
+  const n = lines.length;
+  for (let k = 0; k < n; k++) {
+    if (k < MODELINE_SCAN_LINES || k >= n - MODELINE_SCAN_LINES) lines[k] = fix(lines[k]);
+  }
+  return lines.join('\n');
+}
+
 /** Control characters (other than tab) from a server shown as '?'. */
 export function controlsToText(text) {
   return text.replace(/[\x00-\x08\x0a-\x1f\x7f-\x9f]/g, '?');
@@ -189,7 +215,7 @@ export async function renderResponse({ method, url, result, notes, now, maxDispl
     lines.push('');
     lines.push(bodyText);
   }
-  return `${lines.join('\n')}\n`;
+  return neutralizeModelines(`${lines.join('\n')}\n`);
 }
 
 /** Document for a request that could not be sent or got no response. */
@@ -199,7 +225,7 @@ export function renderFailure({ title, method, url, details, now }) {
   else lines.push(commentLine(timestamp(now)));
   lines.push('#');
   for (const d of details) lines.push(commentLine(d));
-  return `${lines.join('\n')}\n`;
+  return neutralizeModelines(`${lines.join('\n')}\n`);
 }
 
 function headerValue(headers, name) {
