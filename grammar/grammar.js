@@ -135,9 +135,9 @@ module.exports = grammar({
       optional(seq(
         $._nl,
         optional(choice(
-          // Body right after the headers: only for lines that cannot be a
-          // header (header_name outranks a body line), e.g. `{`, `[`, `<`.
-          $.body,
+          // Body right after the headers: only for lines that cannot start a
+          // header, e.g. `{`, `[`, `<`.
+          alias($._direct_body, $.body),
           seq(repeat1($._nl), optional($.body)),
         )),
       )),
@@ -190,6 +190,10 @@ module.exports = grammar({
     )),
 
     _body_line: _ => token(prec(PREC.body, /[^\r\n]+/)),
+    _direct_body: $ => prec.right(seq(
+      token(prec(PREC.body, /[^A-Za-z0-9!$%&'*+.^_`|~\-\r\n \t][^\r\n]*/)),
+      repeat(choice($._body_more, $._nl)),
+    )),
     _body_more: _ => token(prec(PREC.body_more, /[^\r\n]+/)),
 
     // ------------------------------------------------------------------

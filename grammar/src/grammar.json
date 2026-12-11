@@ -396,8 +396,13 @@
                         "type": "CHOICE",
                         "members": [
                           {
-                            "type": "SYMBOL",
-                            "name": "body"
+                            "type": "ALIAS",
+                            "content": {
+                              "type": "SYMBOL",
+                              "name": "_direct_body"
+                            },
+                            "named": true,
+                            "value": "body"
                           },
                           {
                             "type": "SEQ",
@@ -688,6 +693,42 @@
           "type": "PATTERN",
           "value": "[^\\r\\n]+"
         }
+      }
+    },
+    "_direct_body": {
+      "type": "PREC_RIGHT",
+      "value": 0,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "TOKEN",
+            "content": {
+              "type": "PREC",
+              "value": -1,
+              "content": {
+                "type": "PATTERN",
+                "value": "[^A-Za-z0-9!$%&'*+.^_`|~\\-\\r\\n \\t][^\\r\\n]*"
+              }
+            }
+          },
+          {
+            "type": "REPEAT",
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "_body_more"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "_nl"
+                }
+              ]
+            }
+          }
+        ]
       }
     },
     "_body_more": {

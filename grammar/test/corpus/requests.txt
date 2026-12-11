@@ -469,3 +469,41 @@ x: y
     (header
       (header_name)
       (value))))
+
+========================================================================
+Only lines that cannot start a header begin a body right after the headers
+========================================================================
+
+GET http://x/a
+X-A: 1
+http:x
+curl http://x/b
+POST http://x/c
+Content-Type: application/json
+{"a": 1}
+
+---
+
+(document
+  (request
+    (request_line
+      (method)
+      (url))
+    (header
+      (header_name)
+      (value))
+    (header
+      (header_name)
+      (value)))
+  (curl_command
+    (command_name)
+    (argument
+      (word)))
+  (request
+    (request_line
+      (method)
+      (url))
+    (header
+      (header_name)
+      (value))
+    (body)))
