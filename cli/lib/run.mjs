@@ -1,6 +1,7 @@
 // Runs curl (never through a shell) and collects the final response.
 
 import { spawn } from 'node:child_process';
+import { rmSync } from 'node:fs';
 import { copyFile, mkdtemp, open, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -54,8 +55,11 @@ export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = nul
   try {
     const started = process.hrtime.bigint();
     // Backstop only; curl's --max-time normally ends the transfer first.
-    const killAfterMs = ((maxTime ?? timeoutSeconds) + 15) * 1000;
-    const { code, signal, stdout, stderr, spawnError } = await spawnCollect(curl, fullArgs, stdin, killAfterMs);
+    // setTimeout fires at once for delays over 2^31-1 ms; cap it (~24 days).
+    const killAfterMs = Math.min(((maxTime ?? timeoutSeconds) + 15) * 1000, 2 ** 31 - 1);
+    const { code, signal, stdout, stderr, spawnError } = await spawnCollect(curl, fullArgs, stdin, killAfterMs, () =>
+      rmSync(dir, { recursive: true, force: true }),
+    );
     const wallMs = Number(process.hrtime.bigint() - started) / 1e6;
     const headersText = await readFile(headerFile, 'utf8').catch(() => '');
     const bodySize = await stat(bodyFile).then((s) => s.size, () => 0);
@@ -91,7 +95,7 @@ async function readPrefix(file, length) {
   }
 }
 
-function spawnCollect(command, args, stdin, killAfterMs) {
+function spawnCollect(command, args, stdin, killAfterMs, onAbort) {
   return new Promise((resolve) => {
     let child;
     try {
@@ -112,7 +116,21 @@ function spawnCollect(command, args, stdin, killAfterMs) {
       spawnError = error;
     });
     const timer = setTimeout(() => child.kill('SIGKILL'), killAfterMs);
+    // If zed-http itself is stopped (the task is cancelled), take curl down
+    // too; it runs in its own process group because of `detached`.
+    const onSignal = (sig) => {
+      try {
+        process.kill(-child.pid, 'SIGKILL');
+      } catch {
+        // already gone
+      }
+      onAbort?.();
+      process.exit(128 + ({ SIGHUP: 1, SIGINT: 2, SIGTERM: 15 }[sig] ?? 0));
+    };
+    const signals = ['SIGTERM', 'SIGINT', 'SIGHUP'];
+    for (const sig of signals) process.on(sig, onSignal);
     child.on('close', (code, signal) => {
+      for (const sig of signals) process.off(sig, onSignal);
       clearTimeout(timer);
       resolve({
         code,

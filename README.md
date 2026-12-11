@@ -69,7 +69,7 @@ fails:
 | 5 | Terminal behaviour: `"reveal": "never"` keeps the terminal hidden; `"hide": "on_success"` closes the task's tab after a success. On a failure the tab stays in the terminal panel without popping up, but the error document opens in the editor instead. | If you would rather see the terminal on every run, override the task in `~/.config/zed/tasks.json` with `"reveal": "no_focus"`. Failures that happen before any document can be written (node missing, so the launcher exits 127; no `zed` command found) only show in that hidden terminal tab: open the terminal panel. |
 | 6 | Theme colours: the capture names are standard (`@keyword`, `@link_uri`, `@property`, `@string`, `@attribute`, `@title`, ...). JSON, HTML and XML bodies are injected; HTML and XML only highlight if those Zed extensions are installed. | Cosmetic. Edit `languages/http-request/highlights.scm` and reinstall. |
 | 7 | `"save": "current"` saves the file before sending, so `@variables` read from disk are current. | Harmless if it does nothing; variables then come from the last save. |
-| 8 | The global "HTTP: send selection" task gets the selection as `$ZED_SELECTED_TEXT` (Zed exports it for every task). It is listed in every buffer; with nothing selected it writes a "no request found" document. | Check `zed: open log`; run `~/.local/bin/zed-http doctor` in Zed's terminal. |
+| 8 | The global "HTTP: send selection" task gets the selection as `$ZED_SELECTED_TEXT` (Zed exports it for every task). It is listed in every buffer and only ever sends the selection (`--selection-only`); with nothing selected it writes a "select a request" document. | Check `zed: open log`; run `~/.local/bin/zed-http doctor` in Zed's terminal. |
 | 9 | Zed picks the "HTTP Response" language for the `.http-response` file (a second language in this extension, same grammar, no ▶). | Select the language by hand once; the highlighting is the same. |
 
 Known from Zed's source, not a guess: **an unsaved (untitled) buffer never
@@ -161,7 +161,9 @@ To uninstall: remove the extension in Zed, then delete
 - **Separating requests:** curl commands end at the end of the command, so
   pasted curls can simply follow each other, with or without comments
   between them. A plain request without a body ends at its blank line, or
-  at the next comment, request, `curl` or `@var` line. A plain request's
+  at the next request, `curl` or `@var` line. Comment lines directly under
+  the request line or between headers belong to it (`# X-Off: 1` turns a
+  header off); after the blank line a comment ends it. A plain request's
   **body runs to the next `###` line** (or the end of the file), as in REST
   Client, so put `###` after a request with a body. A body can then contain
   anything: `// comments`, `# yaml`, `DELETE FROM …`, URLs.
@@ -231,7 +233,14 @@ shell):
   terminal, so it can never stop at an invisible password prompt
   (`-u user` without a password sends an empty one).
 - The response file has its own language ("HTTP Response") with no runnables
-  query, so nothing a server sends can become a ▶ button.
+  query, so nothing a server sends can become a ▶ button. Saved bodies
+  (`response-body.bin`, …) cannot turn into request files either: the
+  request language is chosen by file extension only (no first-line
+  detection). One residual, accepted risk: the response's JSON (or HTML/XML)
+  body is highlighted by injecting those languages, and Zed also evaluates
+  *their* runnable queries. Today no task is attached to them outside
+  `package.json`-style files, so nothing is offered. If that ever changes,
+  delete `languages/http-response/injections.scm`.
 - `{{variables}}` are substituted into the already-split words, so a variable
   value can never become shell syntax.
 - Request text reaches the CLI through an environment variable, never through
@@ -411,7 +420,14 @@ in `test/`). The main ones:
   - `-z` paths that JavaScript's `Date.parse` accepts;
   - `#` glued to a word, and unclosed backticks (grammar/CLI disagreements);
   - memoised, bounded variable expansion;
-  - UTF-8 cut at a truncation boundary.
+  - UTF-8 cut at a truncation boundary;
+  - (second reviewer) saved binary bodies could open as request files via
+    first-line detection (removed);
+  - the global task could send a request from any open file (now
+    `--selection-only`);
+  - `http:x` or `HTTP/2 …` lines under headers parsed differently;
+  - huge `-m` values overflowing Node's timer;
+  - curl and its temporary files outliving a cancelled task.
 
 ## Layout
 

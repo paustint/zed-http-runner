@@ -3,8 +3,8 @@ grammar = "http_request"
 path_suffixes = ["http", "rest"]
 line_comments = ["# ", "// "]
 tab_size = 2
-# Extensionless files whose first line is a curl command or a request line.
-first_line_pattern = "^(curl\\s|(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) https?://)"
+# No first_line_pattern: files saved from responses (response-body.bin, …)
+# would match it and show send buttons for text a server chose.
 # Auto-close braces for JSON bodies; quotes are left alone because curl
 # arguments use them unbalanced across lines.
 brackets = [

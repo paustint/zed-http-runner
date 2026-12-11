@@ -148,6 +148,10 @@ describe('the gutter task, end to end', () => {
     assert.deepEqual(asRequest.runnables, []);
   });
 
+  it('nothing selects the request language by content (saved response bodies must stay inert)', () => {
+    assert.doesNotMatch(readFileSync(join(LANG, 'config.toml'), 'utf8'), /^\s*first_line_pattern/m);
+  });
+
   it('the extension task is tagged for the runnables', () => {
     assert.ok(task, 'tasks.json has a task tagged http-request');
     const runnables = readFileSync(join(LANG, 'runnables.scm'), 'utf8');
@@ -257,6 +261,7 @@ describe('the global "send selection" task', () => {
     assert.ok(task);
     // An untitled buffer: no file, no runnables, just the cursor/selection.
     assert.ok(resolveTask(task, { ZED_ROW: '1', ZED_COLUMN: '1' }), 'offered in any buffer');
+    assert.match(task.command, /--selection-only/);
     const r = await runTask(task, {
       ZED_ROW: '1',
       ZED_COLUMN: '1',

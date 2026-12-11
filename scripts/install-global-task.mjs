@@ -18,7 +18,7 @@ import { pathToFileURL } from 'node:url';
 export const LABEL = 'HTTP: send selection';
 export const TASK = {
   label: LABEL,
-  command: '"$HOME/.local/bin/zed-http" send',
+  command: '"$HOME/.local/bin/zed-http" send --selection-only',
   use_new_terminal: false,
   allow_concurrent_runs: true,
   reveal: 'never',

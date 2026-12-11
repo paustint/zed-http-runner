@@ -20,7 +20,7 @@ const MIN_NODE_MAJOR = 18;
 const USAGE = `zed-http ${VERSION}: send an HTTP request or curl command and open the response in Zed
 
 Usage:
-  zed-http send [--file FILE --line N] [--text TEXT | --stdin] [--print] [--no-open]
+  zed-http send [--file FILE --line N] [--text TEXT | --stdin] [--selection-only] [--print] [--no-open]
   zed-http doctor
   zed-http --version | --help
 
@@ -62,6 +62,7 @@ function parseFlags(argv) {
       case '--print': flags.print = true; flags.open = false; break;
       case '--no-open': flags.open = false; break;
       case '--allow-file-reads': flags.allowFileReads = true; break;
+      case '--selection-only': flags.selectionOnly = true; break;
       case '-h': case '--help': flags.command = 'help'; break;
       case '-V': case '--version': flags.command = 'version'; break;
       default: throw new InputError([`unknown argument ${a}`, 'run zed-http --help']);
@@ -127,13 +128,16 @@ function resolveInput(flags, env) {
     block = fromText(flags.stdin ? readStdin() : flags.text, 'the input');
     source = 'text';
   }
-  if (!block && fileDoc && row !== undefined && Number.isFinite(row)) {
+  // --selection-only (the global task, offered in every file type): never
+  // fall back to "the request at the cursor" in some unrelated file.
+  if (!block && !flags.selectionOnly && fileDoc && row !== undefined && Number.isFinite(row)) {
     block = requestAtRow(fileDoc, Math.max(0, row - 1));
     source = 'file';
   }
   if (!block) {
     const details = ['no request found to send.'];
     if (env.ZED_SELECTED_TEXT) details.push('The selection does not contain a request (a curl command or "METHOD URL" line).');
+    else if (flags.selectionOnly) details.push('Select a request (a curl command or "METHOD URL" line) and run the task again.');
     else if (!file && !env.ZED_CUSTOM_request) details.push('Put the cursor in a request (or select one) and run the task again.');
     else details.push('Put the cursor on a curl command or a "METHOD URL" line.');
     throw new InputError(details);

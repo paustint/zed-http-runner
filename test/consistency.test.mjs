@@ -92,6 +92,9 @@ const PIECES = [
   "curl -H 'a: b'#x \\\n  http://x/q\n",
   'curl -H#x \\\n  http://x/r\n',
   'curl http://x/s `unclosed\n',
+  'GET http://x/t\nX-A: 1\nhttp:x\n',
+  'GET http://x/u\nhttps:/x/y\n',
+  'POST http://x/v\nContent-Type: text/plain\nHTTP/2 is the body\n',
 ];
 
 function generated(count, seed = 1) {

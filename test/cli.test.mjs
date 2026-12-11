@@ -541,3 +541,40 @@ describe('review regressions', () => {
     if (r.code === 2) assert.match(r.doc, /too large to hand to curl/);
   });
 });
+
+describe('review pass 2 regressions', () => {
+  it('--selection-only never falls back to the file at the cursor', async () => {
+    const file = join(work, 'notes.md');
+    writeFileSync(file, `# notes\n\n    curl ${base}/echo?from=markdown\n`);
+    const r = await send(undefined, { args: ['--selection-only'], env: { ZED_FILE: file, ZED_ROW: '1' } });
+    assert.equal(r.code, 2);
+    assert.match(r.doc, /Select a request/);
+  });
+
+  it('a huge -m does not overflow the backstop timer', async () => {
+    const r = await send(`curl -m 3000000 ${base}/echo`);
+    assert.equal(r.code, 0, r.doc);
+  });
+
+  it('stopping zed-http stops curl and removes its temporary files', async () => {
+    const dir = mkdtempSync(join(work, 'sig-'));
+    const tmp = join(dir, 'tmp');
+    const { mkdirSync } = await import('node:fs');
+    mkdirSync(tmp);
+    const tag = `sigtest${Date.now()}`;
+    const child = spawn(process.execPath, [CLI, 'send', '--print', '--text', `curl '${base}/slow?ms=8000&${tag}=1'`], {
+      env: { PATH: process.env.PATH, HOME: dir, TMPDIR: tmp },
+    });
+    const running = () => readdirSync(tmp).filter((f) => f.startsWith('zed-http-')).length === 1 && spawnSyncP('pgrep', ['-f', tag]).status === 0;
+    const { spawnSync: spawnSyncP } = await import('node:child_process');
+    for (let k = 0; k < 50 && !running(); k++) await new Promise((r) => setTimeout(r, 100));
+    assert.ok(running(), 'curl is running');
+    child.kill('SIGTERM');
+    const code = await new Promise((r) => child.on('close', r));
+    assert.equal(code, 143);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.deepEqual(readdirSync(tmp).filter((f) => f.startsWith('zed-http-')), []);
+    const { spawnSync } = await import('node:child_process');
+    assert.equal(spawnSync('pgrep', ['-f', tag]).status, 1, 'no curl left running');
+  });
+});
