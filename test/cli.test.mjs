@@ -934,7 +934,7 @@ describe('review pass 10 regressions', () => {
 });
 
 describe('review pass 11 regressions', () => {
-  it('saved bodies that are not images or JSON end in .http-response (no first-line language detection)', async () => {
+  it('saved bodies that are not verified images end in .http-response (no first-line language detection)', async () => {
     const { createServer: createTcp } = await import('node:net');
     const body = Buffer.from('// go run main.go\npackage main\n\nfunc main() {}\n\x00');
     const raw = createTcp((sock) => {
@@ -980,4 +980,13 @@ describe('review pass 11 (Gemini) regressions', () => {
       assert.deepEqual(readdirSync(r.outDir).filter((f) => f.startsWith('response-body')), []);
     });
   }
+});
+
+describe('review pass 13 regressions', () => {
+  it('a saved JSON body ends in .json.http-response (no JSON language server on server data)', async () => {
+    const r = await send(`GET ${base}/large-json?items=2000`, { env: { ZED_HTTP_MAX_DISPLAY_BYTES: '1000' } });
+    assert.equal(r.code, 0, r.doc);
+    assert.ok(existsSync(join(r.outDir, 'response-body.json.http-response')), readdirSync(r.outDir).join());
+    assert.ok(!existsSync(join(r.outDir, 'response-body.json')));
+  });
 });

@@ -581,7 +581,7 @@ in `test/`). The main ones:
 - **pass 11** (Claude):
   - a saved `.bin` body starting `// go run` would open as Go (Zed's
     first-line detection, with ▶ buttons). Saved bodies other than
-    verified images and JSON now end in `.http-response` (pass 12 found that
+    verified images now end in `.http-response` (pass 12 found that
     `.txt` does not work: Zed's Plain Text is not matched by suffix). That
     suffix belongs to the runnable-free "HTTP Response" language, and a
     suffix match wins over content detection, whatever patterns installed
