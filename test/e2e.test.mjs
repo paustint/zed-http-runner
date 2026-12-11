@@ -148,6 +148,10 @@ describe('the gutter task, end to end', () => {
     assert.deepEqual(asRequest.runnables, []);
   });
 
+  it('no HTML injection (it would bring JavaScript runnables into request files)', () => {
+    assert.doesNotMatch(readFileSync(join(LANG, 'injections.scm'), 'utf8'), /injection\.language "(html|javascript)"/);
+  });
+
   it('nothing selects the request language by content (saved response bodies must stay inert)', () => {
     assert.doesNotMatch(readFileSync(join(LANG, 'config.toml'), 'utf8'), /^\s*first_line_pattern/m);
   });

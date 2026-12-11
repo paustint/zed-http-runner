@@ -1,12 +1,10 @@
-; Bodies are highlighted by their shape: JSON objects and arrays, XML/HTML.
+; Bodies are highlighted by their shape: JSON objects and arrays, and XML.
+; No HTML: it would bring JavaScript along, and with it JavaScript's test
+; runnables (▶ buttons that run something other than curl).
 
 ((body) @injection.content
   (#match? @injection.content "^[ \t\r\n]*[\\[{]")
   (#set! injection.language "json"))
-
-((body) @injection.content
-  (#match? @injection.content "^[ \t\r\n]*<(!(?i:doctype)[ \t]+(?i:html)|(?i:html)[ \t>])")
-  (#set! injection.language "html"))
 
 ((body) @injection.content
   (#match? @injection.content "^[ \t\r\n]*<([?A-Za-z])")

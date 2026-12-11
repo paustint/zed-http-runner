@@ -31,7 +31,10 @@ function grammarView(files) {
 function compare(report) {
   const text = readFileSync(report.file, 'utf8');
   const parsed = parseDocument(text);
-  const jsRows = parsed.blocks.filter((b) => b.kind === 'request' || b.kind === 'curl').map((b) => b.startLine);
+  // A request the CLI calls malformed must not have a ▶ either.
+  const jsRows = parsed.blocks
+    .filter((b) => b.kind === 'curl' || (b.kind === 'request' && !b.problems.length))
+    .map((b) => b.startLine);
   const tsRows = report.runnables.map((r) => r.row);
   if (report.errors.length) return; // only well-formed documents have to agree
   assert.deepEqual(jsRows, tsRows, `${report.file}: request start rows\n${text}`);
@@ -104,6 +107,13 @@ const PIECES = [
   'GET http://x/ac # note\nAccept: */*\n',
   'POST http://x/ae HTTP/1.1 # create\nContent-Type: application/json\n\n{"a": 1}\n',
   'curl -H\\\n#x \\\n  http://x/af\n',
+  'GET http://x/ag http://x/ah\n',
+  'GET http://x/ai HTTP/1.1 curl http://x/aj\n',
+  'POST : http://x/ak\nX: y\n',
+  'http://x/al https://x/am\n',
+  'GET http://x/an @v = 1\n',
+  'GET http://x/ao ### not a separator\n',
+  'GET http://x/' + '{{a}}'.repeat(30) + ' x\n',
   'GET http://x/ad\u00a0e\n',
 ];
 

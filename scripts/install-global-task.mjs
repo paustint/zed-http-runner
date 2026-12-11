@@ -11,7 +11,7 @@
 // closing bracket rather than re-serialising (which would drop comments).
 // A backup is written next to it first.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, platform } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -26,8 +26,10 @@ export const TASK = {
   save: 'none',
 };
 
-export function zedConfigDir(env = process.env, home = homedir()) {
+export function zedConfigDir(env = process.env, home = homedir(), os = platform()) {
   if (env.ZED_CONFIG_DIR) return env.ZED_CONFIG_DIR;
+  // Zed on macOS always uses ~/.config/zed; XDG_CONFIG_HOME applies on Linux.
+  if (os === 'darwin') return join(home, '.config', 'zed');
   return join(env.XDG_CONFIG_HOME || join(home, '.config'), 'zed');
 }
 

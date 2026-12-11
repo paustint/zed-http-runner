@@ -66,8 +66,9 @@ const TABLE = [
   [['pinnedpubkey', 'proxy-pinnedpubkey'], '', true, 'pinned'],
   // connection routing
   [['proxy'], 'x', true, 'proxy'],
-  [['noproxy', 'resolve', 'connect-to', 'interface', 'local-port', 'dns-servers', 'dns-interface', 'dns-ipv4-addr', 'dns-ipv6-addr', 'limit-rate', 'max-filesize', 'haproxy-clientip', 'ip-tos', 'vlan-priority'], '', true, 'pass'],
+  [['noproxy', 'resolve', 'connect-to', 'interface', 'local-port', 'dns-servers', 'dns-interface', 'dns-ipv4-addr', 'dns-ipv6-addr', 'limit-rate', 'haproxy-clientip', 'ip-tos', 'vlan-priority'], '', true, 'pass'],
   [['proxy-basic', 'proxy-digest'], '', false, 'pass'],
+  [['max-filesize'], '', true, 'maxfilesize'],
   [['range'], 'r', true, 'pass'],
   [['time-cond'], 'z', true, 'timecond'],
   [['speed-limit'], 'Y', true, 'pass'],
@@ -169,6 +170,7 @@ export function parseCurlArgs(words, options = {}) {
   let hasForm = false;
   let hasUpload = false;
   let maxTime = null;
+  let hasMaxFilesize = false;
   let followsRedirects = false;
 
   const handle = (spec, shown, value) => {
@@ -213,6 +215,9 @@ export function parseCurlArgs(words, options = {}) {
           errors.push(`curl option ${shown} ${truncate(value, 40)}: SOCKS proxies are not supported (they may send Kerberos credentials)`);
           return;
         }
+        break;
+      case 'maxfilesize':
+        hasMaxFilesize = true;
         break;
       case 'location':
         followsRedirects = !spec.negated;
@@ -350,6 +355,7 @@ export function parseCurlArgs(words, options = {}) {
     warnings,
     errors,
     maxTime,
+    hasMaxFilesize,
     // With --head curl writes the headers into the body output: no body.
     nobody,
     followsRedirects,

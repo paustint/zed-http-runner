@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 
 import { parseCurlArgs } from '../cli/lib/curl.mjs';
 import { firstRequest, makeSubstituter, parseDocument, requestAtRow } from '../cli/lib/document.mjs';
-import { decodeBody, finalHeaderBlock, renderResponse } from '../cli/lib/format.mjs';
+import { decodeBody, extensionFor, finalHeaderBlock, renderResponse } from '../cli/lib/format.mjs';
 import { prettyJson } from '../cli/lib/json.mjs';
 import { scanCommand } from '../cli/lib/shell.mjs';
 
@@ -477,6 +477,14 @@ describe('response formatting', () => {
     assert.equal(block.dropped, 2);
   });
 
+  it('saved bodies never get an extension with runnables', () => {
+    for (const type of ['application/javascript', 'text/javascript', 'text/html', 'application/x-python', 'text/x-shellscript']) {
+      assert.ok(['txt', 'bin'].includes(extensionFor(type, true)), type);
+    }
+    assert.equal(extensionFor('application/json', true), 'json');
+    assert.equal(extensionFor('image/png', false), 'png');
+  });
+
   it('skips a proxy CONNECT response', () => {
     assert.equal(finalHeaderBlock('HTTP/1.1 200 Connection established\r\n\r\n'), null);
     assert.equal(
@@ -515,6 +523,12 @@ describe('global task installer', async () => {
     assert.ok(changed);
     assert.ok(text.startsWith('// Static tasks configuration.\n//\n// Example: [ "x" ]\n'));
     assert.deepEqual(parse(text).map((t) => t.label), ['Example task', LABEL]);
+  });
+
+  it('uses ~/.config/zed on macOS even with XDG_CONFIG_HOME', async () => {
+    const { zedConfigDir } = await import('../scripts/install-global-task.mjs');
+    assert.equal(zedConfigDir({ XDG_CONFIG_HOME: '/x' }, '/h', 'darwin'), '/h/.config/zed');
+    assert.equal(zedConfigDir({ XDG_CONFIG_HOME: '/x' }, '/h', 'linux'), '/x/zed');
   });
 
   it('upgrades an entry written by an older version', () => {

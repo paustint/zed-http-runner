@@ -116,7 +116,7 @@ export function scanCommand(src, start = 0, options = {}) {
         if (next !== undefined && EXPANSION_START.test(next)) {
           // Report it once and step over it, so "$(a; b)" is one error.
           const preview = expansionPreview(src, i);
-          fail(`shell expansion "${preview}" is not supported; write the value out`);
+          fail(`shell expansion "${short(preview)}" is not supported; write the value out`);
           begin();
           word += preview;
           i += preview.length;
@@ -165,9 +165,11 @@ export function scanCommand(src, start = 0, options = {}) {
         continue;
       default:
         if (OPERATOR_CHARS.has(c)) {
-          fail(`shell operator "${operatorPreview(src, i)}" is not supported; paste a single curl command`);
+          // One error per run of operator characters (`;;;;…` is one).
+          const run = operatorPreview(src, i);
+          fail(`shell operator "${short(run)}" is not supported; paste a single curl command`);
           finish();
-          i++;
+          i += run.length;
           continue;
         }
         begin();
@@ -176,7 +178,19 @@ export function scanCommand(src, start = 0, options = {}) {
     }
   }
   finish();
+  // A hostile paste can hold thousands of errors; a few are enough.
+  if (errors.length > MAX_ERRORS) {
+    const extra = errors.length - MAX_ERRORS;
+    errors.length = MAX_ERRORS;
+    errors.push(new ShellError(`…and ${extra} more problems`, i));
+  }
   return { words, end: i, errors };
+}
+
+const MAX_ERRORS = 20;
+
+function short(text, n = 60) {
+  return text.length > n ? `${text.slice(0, n - 1)}…` : text;
 }
 
 function expansionPreview(src, i) {
@@ -219,7 +233,7 @@ function scanDoubleQuoted(src, i, fail) {
       const next = src[i + 1];
       if (next !== undefined && EXPANSION_START.test(next)) {
         const preview = expansionPreview(src, i);
-        fail(`shell expansion "${preview}" is not supported; write the value out`, i);
+        fail(`shell expansion "${short(preview)}" is not supported; write the value out`, i);
         value += preview;
         i += preview.length;
         continue;

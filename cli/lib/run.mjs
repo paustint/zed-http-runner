@@ -30,7 +30,7 @@ const WRITE_OUT = `${MARK}${[
  * @param {number} o.readLimit       read at most this many body bytes into memory
  * @returns {Promise<object>} call `dispose()` when done with `saveBodyTo`
  */
-export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = null, readLimit }) {
+export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = null, readLimit, maxFilesize = null }) {
   for (let k = 0; k < args.length - 1; k++) {
     // Newer curl reads `--url @file` as a list of URLs from a file.
     if (args[k] === '--url' && args[k + 1].startsWith('@')) throw new Error(`refusing URL ${args[k + 1]}`);
@@ -50,6 +50,8 @@ export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = nul
     '--output', bodyFile,
     '--write-out', WRITE_OUT,
     ...(maxTime ? [] : ['--max-time', String(timeoutSeconds)]),
+    // A hostile server could otherwise fill the disk for the whole timeout.
+    ...(maxFilesize ? ['--max-filesize', maxFilesize] : []),
   ];
   const dispose = () => rm(dir, { recursive: true, force: true });
   try {

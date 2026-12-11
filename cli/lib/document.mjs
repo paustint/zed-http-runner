@@ -11,10 +11,6 @@ export const METHODS = [
   'LOCK', 'UNLOCK', 'REPORT', 'SEARCH', 'PURGE',
 ];
 
-// A URL: no blanks, except inside {{…}} (e.g. {{$randomInt 1 100}}).
-// ASCII whitespace only, like tree-sitter's \s (a no-break space is part of the URL).
-const URL = String.raw`(?:\{\{[^}\r\n]*\}\}|[^\t\n\v\f\r {]|\{)+`;
-
 const RE = {
   blank: /^[ \t]*$/,
   separator: /^[ \t]*###/,
@@ -22,9 +18,7 @@ const RE = {
   variable: /^[ \t]*@([A-Za-z_][A-Za-z0-9_.-]*)[ \t]*=(.*)$/,
   curl: /^[ \t]*curl([ \t]|\\\r?$)/,
   // A trailing `# …` / `// …` is a comment on the same line, as in the grammar.
-  requestLine: new RegExp(`^[ \\t]*(${METHODS.join('|')})[ \\t]+(${URL})(?:[ \\t]+(HTTP\\/[0-9](?:\\.[0-9])?))?[ \\t]*(?:(?<=[ \\t])(?:#|\\/\\/).*)?$`),
   methodStart: new RegExp(`^[ \\t]*(${METHODS.join('|')})[ \\t]`),
-  bareUrl: new RegExp(`^[ \\t]*(https?:\\/\\/${URL.replace('+', '*')})[ \\t]*(?:(?<=[ \\t])(?:#|\\/\\/).*)?$`),
   bareUrlStart: /^[ \t]*https?:\/\//,
   header: /^[ \t]*([A-Za-z0-9!$%&'*+.^_`|~-]+)[ \t]*:[ \t]*(.*?)[ \t]*$/,
   headerNameStart: /^[ \t]*[A-Za-z0-9!$%&'*+.^_`|~-]/,
@@ -171,20 +165,12 @@ function parseRequest(lines, start) {
   let method;
   let url;
   let version;
-  const m = RE.requestLine.exec(first);
-  if (m) {
-    [, method, url, version] = m;
-  } else {
-    const b = RE.bareUrl.exec(first);
-    if (b) {
-      method = 'GET';
-      url = b[1];
-    } else {
-      const parts = first.trim().split(/[ \t]+/);
-      method = RE.methodStart.test(first) ? parts[0] : 'GET';
-      url = RE.methodStart.test(first) ? parts[1] : parts[0];
-      problems.push(`line ${start + 1}: expected "METHOD URL [HTTP/version]", found ${JSON.stringify(first.trim())}`);
-    }
+  const parsed = scanRequestLine(first);
+  method = parsed.method;
+  url = parsed.url;
+  version = parsed.version;
+  if (!parsed.ok) {
+    problems.push(`line ${start + 1}: expected "METHOD URL [HTTP/version]", found ${JSON.stringify(first.trim().slice(0, 200))}`);
   }
 
   const headers = [];
@@ -264,6 +250,54 @@ function parseRequest(lines, start) {
   }
 }
 
+const BLANK = /[\t\n\v\f\r ]/; // ASCII whitespace, like tree-sitter's \s
+
+/**
+ * Read `METHOD URL [HTTP/x] [# comment]` or `https://… [# comment]` the way
+ * the grammar's tokens do, in one linear pass (no backtracking regex: a URL
+ * full of `{{a}}` must not take exponential time).
+ * `ok` is false when anything else follows on the line.
+ */
+export function scanRequestLine(line) {
+  let i = 0;
+  const skip = () => {
+    while (i < line.length && (line[i] === ' ' || line[i] === '\t')) i++;
+  };
+  skip();
+  let method = 'GET';
+  const m = RE.methodStart.exec(line);
+  if (m) {
+    method = m[1];
+    i = m[0].length;
+    skip();
+  } else if (!RE.bareUrlStart.test(line)) {
+    return { ok: false, method, url: '', version: undefined };
+  }
+  const urlStart = i;
+  while (i < line.length && !BLANK.test(line[i])) {
+    if (line.startsWith('{{', i)) {
+      const close = line.indexOf('}', i + 2);
+      if (close >= 0 && line[close + 1] === '}' && !/[\r\n]/.test(line.slice(i, close))) {
+        i = close + 2;
+        continue;
+      }
+    }
+    i++;
+  }
+  const url = line.slice(urlStart, i);
+  skip();
+  let version;
+  const v = /^HTTP\/[0-9](\.[0-9])?(?=[ \t]|$)/.exec(line.slice(i));
+  if (m && v && i > urlStart) {
+    version = v[0];
+    i += v[0].length;
+    skip();
+  }
+  const rest = line.slice(i);
+  const ok = url !== '' && (rest === '' || rest.startsWith('#') || rest.startsWith('//'));
+  return { ok, method, url, version };
+}
+
 const SENDABLE = new Set(['request', 'curl']);
 
 /** The first request or curl block in a parsed document, and how many there are. */
@@ -302,7 +336,9 @@ export function requestAtRow(parsed, row) {
 // ------------------------------------------------------------------ variables
 
 const MAX_VALUE_LENGTH = 1024 * 1024;
-const VARIABLE_REF = /\{\{[ \t]*([^{}\r\n]*?)[ \t]*\}\}/g;
+// Linear: the name is trimmed in code (a lazy `[ \t]*…*?[ \t]*` regex is
+// cubic on long runs of blanks).
+const VARIABLE_REF = /\{\{([^{}\r\n]*)\}\}/g;
 
 /**
  * Replace {{name}} references. File variables may refer to each other.
@@ -348,7 +384,8 @@ export function makeSubstituter(variables, { now = () => new Date(), random = Ma
   const cache = new Map();
   const substitute = (text, depth = 0) => {
     let produced = 0;
-    return text.replace(VARIABLE_REF, (whole, expr) => {
+    return text.replace(VARIABLE_REF, (whole, rawExpr) => {
+      const expr = rawExpr.trim();
       let value;
       if (expr.startsWith('$')) {
         value = system(expr);

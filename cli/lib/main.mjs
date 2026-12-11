@@ -38,6 +38,7 @@ Environment:
   ZED_HTTP_TIMEOUT           seconds before giving up (default 120; a curl -m wins)
   ZED_HTTP_ALLOW_FILE_READS  1 to allow curl -d @file, -F x=@file, -T, ...
   ZED_HTTP_MAX_DISPLAY_BYTES body bytes shown in the editor (default 2097152)
+  ZED_HTTP_MAX_FILESIZE      largest download, as for curl --max-filesize (default 1G)
 `;
 
 class InputError extends Error {
@@ -172,7 +173,9 @@ export function prepareRequest(block, variables, { allowFileReads = false, home 
     const substituted = words.slice(1).map(substitute);
     const parsed = parseCurlArgs(substituted, { allowFileReads });
     if (parsed.errors.length) {
-      throw new InputError(['the curl command was not run:', ...parsed.errors], { method: parsed.method, url: parsed.url });
+      const shown = parsed.errors.slice(0, 20);
+      if (parsed.errors.length > 20) shown.push(`…and ${parsed.errors.length - 20} more problems`);
+      throw new InputError(['the curl command was not run:', ...shown], { method: parsed.method, url: parsed.url });
     }
     if (unresolved.size) notes.push(`unresolved variables left as written: ${[...unresolved].map((v) => `{{${v}}}`).join(', ')}`);
     return {
@@ -181,6 +184,7 @@ export function prepareRequest(block, variables, { allowFileReads = false, home 
       args: parsed.args,
       stdin: undefined,
       maxTime: parsed.maxTime,
+      hasMaxFilesize: parsed.hasMaxFilesize,
       nobody: parsed.nobody,
       notes: [...parsed.warnings, ...notes],
     };
@@ -304,6 +308,7 @@ export async function main(argv, env, io = {}) {
       timeoutSeconds,
       maxTime: request.maxTime,
       readLimit: maxDisplayBytes,
+      maxFilesize: request.hasMaxFilesize ? null : env.ZED_HTTP_MAX_FILESIZE || '1G',
     });
     try {
       if (result.spawnError) {

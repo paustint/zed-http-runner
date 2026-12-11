@@ -20,9 +20,11 @@ const BINARY_TYPE = /^(image|audio|video|font)\/|^application\/(octet-stream|pdf
 const HEADER_LINE = /^[A-Za-z0-9!$%&'*+.^_`|~-]+[ \t]*:/;
 // The grammar's status token: anything else would not parse as a response.
 const STATUS_LINE = /^HTTP\/[0-9](\.[0-9])?[ \t]+[0-9]{3}([ \t]|$)/;
+// Saved bodies are server-written: never give them an extension whose Zed
+// language has runnables (.js, .html, .py, …) or that is ours (.http).
 const EXTENSIONS = [
-  [/json/i, 'json'], [/html/i, 'html'], [/svg/i, 'svg'], [/xml/i, 'xml'], [/csv/i, 'csv'],
-  [/javascript/i, 'js'], [/yaml/i, 'yaml'], [/^text\//i, 'txt'], [/png/i, 'png'], [/jpe?g/i, 'jpg'],
+  [/json/i, 'json'], [/svg/i, 'svg'], [/xml/i, 'xml'], [/csv/i, 'csv'],
+  [/^text\//i, 'txt'], [/png/i, 'png'], [/jpe?g/i, 'jpg'],
   [/gif/i, 'gif'], [/webp/i, 'webp'], [/avif/i, 'avif'], [/x-icon|vnd.microsoft.icon/i, 'ico'],
   [/pdf/i, 'pdf'], [/zip/i, 'zip'], [/gzip/i, 'gz'],
 ];

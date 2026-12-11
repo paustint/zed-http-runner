@@ -606,3 +606,23 @@ describe('review pass 3 regressions', () => {
     assert.match(r.doc, /the clicked request could not be read/);
   });
 });
+
+describe('review pass 4 regressions', () => {
+  it('pathological lines fail fast instead of hanging', async () => {
+    const started = Date.now();
+    const urlBomb = await send(undefined, { env: { ZED_SELECTED_TEXT: `GET ${base}/${'{{a}}'.repeat(60)} x` } });
+    assert.equal(urlBomb.code, 2);
+    const blanks = await send(`POST ${base}/echo\nContent-Type: text/plain\n\n{{${' '.repeat(20000)}x`);
+    assert.equal(blanks.code, 0, blanks.doc);
+    const ops = await send(`curl ${base}/echo ${';'.repeat(40000)}`);
+    assert.equal(ops.code, 2);
+    assert.match(ops.doc, /shell operator ";;;.*…" is not supported/);
+    assert.ok(Date.now() - started < 15000, `${Date.now() - started} ms`);
+  });
+
+  it('downloads are capped (ZED_HTTP_MAX_FILESIZE, default 1G)', async () => {
+    const r = await send(`GET ${base}/large?bytes=100000`, { env: { ZED_HTTP_MAX_FILESIZE: '1000' } });
+    assert.notEqual(r.code, 0);
+    assert.match(r.doc, /curl: \(63\)/);
+  });
+});
