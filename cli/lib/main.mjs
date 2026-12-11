@@ -72,6 +72,11 @@ function parseFlags(argv) {
   return flags;
 }
 
+/** Text for a terminal: control characters (ESC, BEL, C1, …) become '?'. */
+export function forTerminal(text) {
+  return String(text).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '?');
+}
+
 export function defaultResponseDir(env, home = homedir()) {
   if (env.ZED_HTTP_RESPONSE_DIR) return env.ZED_HTTP_RESPONSE_DIR;
   if (platform() === 'darwin') return join(home, 'Library', 'Caches', 'zed-http');
@@ -261,8 +266,10 @@ function doctor(env, out) {
  * @returns {Promise<number>} exit code
  */
 export async function main(argv, env, io = {}) {
-  const stdout = io.stdout ?? ((s) => process.stdout.write(`${s}\n`));
-  const stderr = io.stderr ?? ((s) => process.stderr.write(`${s}\n`));
+  // The task terminal interprets escape sequences (a server's reason phrase
+  // could set the clipboard via OSC 52): never print control characters.
+  const stdout = io.stdout ?? ((s) => process.stdout.write(`${forTerminal(s)}\n`));
+  const stderr = io.stderr ?? ((s) => process.stderr.write(`${forTerminal(s)}\n`));
   const now = io.now ?? (() => new Date());
   const home = env.HOME || homedir();
 
@@ -311,6 +318,7 @@ export async function main(argv, env, io = {}) {
       timeoutSeconds,
       maxTime: request.maxTime,
       readLimit: maxDisplayBytes,
+      nobody: request.nobody,
       // Plain bytes: older curl (macOS 13's 8.1) has no k/M/G suffixes.
       maxFilesize: String(effectiveCap(request)),
     });
@@ -332,6 +340,7 @@ export async function main(argv, env, io = {}) {
         result.bodySize = 0;
       }
       const gotResponse = finalHeaderBlock(result.headersText) !== null;
+      if (result.headersExceeded) request.notes.unshift('the response headers went over 8 MB; the request was stopped');
       if (!gotResponse) {
         exitCode = 1;
         document = renderFailure({
@@ -382,16 +391,22 @@ export async function main(argv, env, io = {}) {
       await result.dispose();
     }
   } catch (error) {
-    if (!(error instanceof InputError)) throw error;
-    exitCode = 2;
-    document = renderFailure({
-      title: 'nothing was sent',
-      method: error.context.method,
-      url: error.context.url,
-      details: error.details,
-      now: now(),
-    });
-    summary = error.details.join(' ');
+    if (error.code === 'ZED_HTTP_SINK') {
+      exitCode = 1;
+      document = renderFailure({ title: 'request failed', details: [error.message], now: now() });
+      summary = error.message;
+    } else {
+      if (!(error instanceof InputError)) throw error;
+      exitCode = 2;
+      document = renderFailure({
+        title: 'nothing was sent',
+        method: error.context.method,
+        url: error.context.url,
+        details: error.details,
+        now: now(),
+      });
+      summary = error.details.join(' ');
+    }
   }
 
   if (flags.print) {

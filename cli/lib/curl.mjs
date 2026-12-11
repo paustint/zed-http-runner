@@ -44,7 +44,8 @@ const TABLE = [
   [['disallow-username-in-url'], '', false, 'pass'],
   // redirects, timeouts, retries
   [['location', 'location-trusted'], 'L', false, 'location'],
-  [['max-redirs', 'connect-timeout', 'expect100-timeout', 'retry', 'retry-delay', 'retry-max-time', 'keepalive-time', 'happy-eyeballs-timeout-ms'], '', true, 'pass'],
+  [['max-redirs'], '', true, 'maxredirs'],
+  [['connect-timeout', 'expect100-timeout', 'retry', 'retry-delay', 'retry-max-time', 'keepalive-time', 'happy-eyeballs-timeout-ms'], '', true, 'pass'],
   [['max-time'], 'm', true, 'maxtime'],
   [['post301', 'post302', 'post303', 'retry-all-errors', 'retry-connrefused', 'no-keepalive', 'tcp-nodelay', 'tcp-fastopen', 'no-buffer', 'junk-session-cookies', 'fail', 'fail-with-body', 'fail-early'], '', false, 'pass'],
   [['no-buffer'], 'N', false, 'pass'],
@@ -216,6 +217,15 @@ export function parseCurlArgs(words, options = {}) {
           return;
         }
         break;
+      case 'maxredirs': {
+        // -1 means "no limit"; a redirect loop must still end.
+        const n = /^\d+$/.test(value ?? '') ? Number(value) : NaN;
+        if (!(n >= 0 && n <= 50)) {
+          warnings.push(`${shown} ${truncate(value ?? '', 20)} lowered to 50`);
+          value = '50';
+        }
+        break;
+      }
       case 'maxfilesize': {
         // The paste may only lower zed-http's cap (curl reads 0 as "no limit");
         // the value is passed on as plain bytes by zed-http itself.

@@ -693,3 +693,49 @@ describe('review pass 6 regressions', () => {
     assert.equal(r.code, 0, r.doc);
   });
 });
+
+describe('review pass 7 regressions', () => {
+  it('stale-temp cleanup only removes its own dead directories', async () => {
+    const { mkdirSync, utimesSync } = await import('node:fs');
+    const tmp = mkdtempSync(join(work, 'tmpclean-'));
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    const make = (name, owner) => {
+      mkdirSync(join(tmp, name));
+      writeFileSync(join(tmp, name, 'file.txt'), 'important');
+      if (owner !== undefined) writeFileSync(join(tmp, name, '.zed-http-owner'), String(owner));
+      utimesSync(join(tmp, name), old, old);
+    };
+    make('zed-http-runner'); // a project, not ours
+    make('zed-http-tmp-aaaaaa'); // no owner file
+    make('zed-http-tmp-bbbbbb', process.pid); // owner still running
+    make('zed-http-tmp-cccccc', 2 ** 22 + 12345); // owner gone
+    const child = spawn(process.execPath, [CLI, 'send', '--print', '--text', `GET ${base}/echo`], { env: { PATH: process.env.PATH, HOME: tmp, TMPDIR: tmp } });
+    await new Promise((r) => child.on('close', r));
+    assert.deepEqual(readdirSync(tmp).sort(), ['zed-http-runner', 'zed-http-tmp-aaaaaa', 'zed-http-tmp-bbbbbb']);
+  });
+
+  it('control characters from a server never reach the terminal', async () => {
+    const { createServer: createTcp } = await import('node:net');
+    const raw = createTcp((sock) => {
+      sock.once('data', () => sock.end('HTTP/1.1 200 OK\x1b]52;c;ZWNobyBwd25lZA==\x07\x1b[2J\r\nX-Evil: a\x1b[31mb\r\nContent-Length: 2\r\n\r\nok'));
+    });
+    await new Promise((r) => raw.listen(0, '127.0.0.1', r));
+    const r = await send(`GET http://127.0.0.1:${raw.address().port}/`);
+    raw.close();
+    assert.equal(r.code, 0, r.doc);
+    assert.ok(!/[\x1b\x07]/.test(r.stdout + r.stderr), JSON.stringify(r.stdout));
+    assert.ok(!/[\x1b\x07]/.test(r.doc.split('\n\n')[0]), 'nor the status line, notes and headers in the document');
+  });
+
+  it('HEAD is not cut short by a small download cap (headers are not body)', async () => {
+    const r = await send(`HEAD ${base}/echo`, { env: { ZED_HTTP_MAX_FILESIZE: '50' } });
+    assert.equal(r.code, 0, r.doc);
+    assert.doesNotMatch(r.doc, /download stopped/);
+  });
+
+  it('an unusable TMPDIR gives a failure document, not a crash', async () => {
+    const r = await send(`GET ${base}/echo`, { env: { TMPDIR: '/nonexistent/zed-http' } });
+    assert.equal(r.code, 1, r.stderr);
+    assert.match(r.doc, /could not create a temporary directory/);
+  });
+});

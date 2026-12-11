@@ -498,12 +498,31 @@ in `test/`). The main ones:
     gigabytes; now 4 MB per request;
   - if zed-http was killed outright, curl ran on unwatched. The body now
     streams through zed-http (curl `--output -`), which counts every
-    decoded byte and stops curl exactly at the cap; a killed zed-http means
-    a broken pipe for curl; stale temp dirs are cleaned on the next run;
+    decoded byte and stops curl exactly at the cap. If zed-http is killed
+    outright, curl stops at its next write (broken pipe), and otherwise at
+    its time limit (at most an hour). Stale temp dirs are cleaned on a later
+    run;
   - text glued to a URL (`{{a}/b`, `{{host`) is URL text: trailing text
     needs blanks before it;
   - `curl\⏎` inside a body;
   - U+2028 in header values.
+- **pass 7:**
+  - the stale-temp cleanup removed *any* `$TMPDIR/zed-http-*` directory over
+    an hour old, `zed-http-runner` included. It now only removes
+    `zed-http-tmp-XXXXXX` directories that carry this tool's owner file,
+    belong to you, are over an hour old, and whose process is gone;
+  - a server's status line could put terminal escape sequences (OSC 52
+    clipboard writes, screen clears) into the task terminal; control
+    characters are now replaced in all terminal output and in the
+    document's notes, status and header lines;
+  - text glued to `HTTP/1.1` (`HTTP/1.1GET …`) started a second request on
+    the line;
+  - the variable budget was checked after resolving;
+  - HEAD output counted against the download cap;
+  - a write error (disk full) or an unusable `TMPDIR` crashed instead of
+    writing a failure document;
+  - response headers are capped at 8 MB (older curl has no limit);
+  - a pasted `--max-redirs` is at most 50.
 
 ## Layout
 

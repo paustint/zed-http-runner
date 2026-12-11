@@ -394,10 +394,16 @@ export function makeSubstituter(variables, { now = () => new Date(), random = Ma
   // One budget for the whole request (URL, every header, every curl word):
   // per-call limits alone let 800 headers of 1 MB each through.
   let totalBudget = MAX_TOTAL_SUBSTITUTED;
+  let cachedBytes = 0;
   const substitute = (text, depth = 0) => {
     let produced = 0;
     return text.replace(VARIABLE_REF, (whole, rawExpr) => {
       const expr = rawExpr.trim();
+      // Out of budget: resolve nothing more (not even into the cache).
+      if (totalBudget <= 0 || produced > MAX_VALUE_LENGTH || cachedBytes > MAX_TOTAL_SUBSTITUTED) {
+        unresolved.add(expr);
+        return whole;
+      }
       let value;
       if (expr.startsWith('$')) {
         value = system(expr);
@@ -409,6 +415,7 @@ export function makeSubstituter(variables, { now = () => new Date(), random = Ma
         resolving.delete(expr);
         if (value === null || value.length > MAX_VALUE_LENGTH) value = undefined;
         cache.set(expr, value);
+        cachedBytes += value?.length ?? 0;
       }
       if (value !== undefined) produced += value.length;
       if (value !== undefined && depth === 0) totalBudget -= value.length;

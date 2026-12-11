@@ -46,7 +46,12 @@ export function timestamp(date) {
 
 /** One-line comment text: never lets a value break out of its `#` line. */
 export function commentLine(text) {
-  return `# ${String(text).replace(/[\r\n]+/g, ' ')}`;
+  return `# ${controlsToText(String(text).replace(/[\r\n]+/g, ' '))}`;
+}
+
+/** Control characters (other than tab) from a server shown as '?'. */
+export function controlsToText(text) {
+  return text.replace(/[\x00-\x08\x0a-\x1f\x7f-\x9f]/g, '?');
 }
 
 /**
@@ -73,7 +78,7 @@ export function finalHeaderBlock(headersText) {
   const headers = [];
   let dropped = 0;
   for (const line of rest) {
-    if (HEADER_LINE.test(line)) headers.push(line);
+    if (HEADER_LINE.test(line)) headers.push(controlsToText(line));
     else dropped++;
   }
   return { statusLine: statusLine.trim(), headers, dropped };
@@ -174,7 +179,7 @@ export async function renderResponse({ method, url, result, notes, now, maxDispl
   for (const note of notes) lines.push(commentLine(`note: ${note}`));
 
   if (block && STATUS_LINE.test(block.statusLine)) {
-    lines.push(block.statusLine);
+    lines.push(controlsToText(block.statusLine));
   } else {
     if (block) lines.push(commentLine(`status line as received: ${block.statusLine}`));
     lines.push(`HTTP/1.1 ${String(meta?.httpCode ?? 0).padStart(3, '0')}`);

@@ -7,8 +7,8 @@
 // on unwatched. The --write-out summary goes to stderr.
 
 import { spawn } from 'node:child_process';
-import { createWriteStream, rmSync } from 'node:fs';
-import { copyFile, mkdtemp, open, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { createWriteStream, rmSync, statSync } from 'node:fs';
+import { copyFile, lstat, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -25,7 +25,10 @@ const WRITE_OUT = `%{stderr}\n${MARK}${[
   '%{content_type}',
   '%{http_version}',
 ].join(SEP)}${SEP}\n`;
-const TEMP_PREFIX = 'zed-http-';
+// Distinctive, and paired with an owner file: only directories this tool
+// made (and whose process is gone) are ever removed.
+const TEMP_PREFIX = 'zed-http-tmp-';
+const OWNER_FILE = '.zed-http-owner';
 
 /**
  * @param {object} o
@@ -38,13 +41,19 @@ const TEMP_PREFIX = 'zed-http-';
  * @param {string|null} [o.maxFilesize]  cap in bytes, after decompression
  * @returns {Promise<object>} call `dispose()` when done with `saveBodyTo`
  */
-export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = null, readLimit, maxFilesize = null }) {
+export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = null, readLimit, maxFilesize = null, nobody = false }) {
   for (let k = 0; k < args.length - 1; k++) {
     // Newer curl reads `--url @file` as a list of URLs from a file.
     if (args[k] === '--url' && args[k + 1].startsWith('@')) throw new Error(`refusing URL ${args[k + 1]}`);
   }
   await removeStaleTempDirs();
-  const dir = await mkdtemp(join(tmpdir(), TEMP_PREFIX));
+  let dir;
+  try {
+    dir = await mkdtemp(join(tmpdir(), TEMP_PREFIX));
+    await writeFile(join(dir, OWNER_FILE), String(process.pid), { mode: 0o600 });
+  } catch (error) {
+    throw Object.assign(new Error(`could not create a temporary directory in ${tmpdir()}: ${error.message}`), { code: 'ZED_HTTP_SINK' });
+  }
   const headerFile = join(dir, 'headers');
   const bodyFile = join(dir, 'body');
   const cap = Number(maxFilesize) || Infinity;
@@ -56,6 +65,7 @@ export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = nul
     '--proto-redir', '=http,https',
     // Not --silent: that also hides curl's warnings, which we want to show.
     '--no-progress-meter', '--show-error',
+    // Its size is watched below (newer curl limits headers itself; 8.1 does not).
     '--dump-header', headerFile,
     '--output', '-',
     '--write-out', WRITE_OUT,
@@ -69,11 +79,13 @@ export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = nul
     // Backstop only; curl's --max-time normally ends the transfer first.
     // setTimeout fires at once for delays over 2^31-1 ms; cap it (~24 days).
     const killAfterMs = Math.min(((maxTime ?? timeoutSeconds) + 15) * 1000, 2 ** 31 - 1);
-    const run = await spawnCollect(curl, fullArgs, stdin, killAfterMs, bodyFile, cap, () =>
+    // With --head curl writes the headers to stdout: nothing to keep or count.
+    const run = await spawnCollect(curl, fullArgs, stdin, killAfterMs, bodyFile, nobody ? 0 : cap, headerFile, nobody, () =>
       rmSync(dir, { recursive: true, force: true }),
     );
+    if (run.sinkError) throw Object.assign(new Error(`could not write the response to ${dir}: ${run.sinkError.message}`), { code: 'ZED_HTTP_SINK' });
     const wallMs = Number(process.hrtime.bigint() - started) / 1e6;
-    const headersText = await readFile(headerFile, 'utf8').catch(() => '');
+    const headersText = run.headersExceeded ? '' : await readFile(headerFile, 'utf8').catch(() => '');
     const bodySize = await stat(bodyFile).then((s) => s.size, () => 0);
     const body = await readPrefix(bodyFile, Math.min(bodySize, readLimit));
     const { meta, rest } = splitWriteOut(run.stderr);
@@ -88,6 +100,7 @@ export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = nul
       bodySize,
       // 63: curl's own --max-filesize (announced size over the cap).
       sizeExceeded: run.sizeExceeded || run.code === 63,
+      headersExceeded: run.headersExceeded,
       wallMs,
       saveBodyTo: (dest) => copyFile(bodyFile, dest),
       dispose,
@@ -98,16 +111,33 @@ export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = nul
   }
 }
 
-/** Temp dirs of earlier runs that were killed before cleaning up. */
+/**
+ * Temp dirs of earlier runs that were killed before cleaning up: ours by
+ * name, by owner file, by user id, over an hour old, and their process is
+ * no longer running.
+ */
 async function removeStaleTempDirs() {
   const base = tmpdir();
   const hourAgo = Date.now() - 60 * 60 * 1000;
   const names = await readdir(base).catch(() => []);
   for (const name of names) {
-    if (!name.startsWith(TEMP_PREFIX)) continue;
+    if (!/^zed-http-tmp-[A-Za-z0-9]{6}$/.test(name)) continue;
     const path = join(base, name);
-    const info = await stat(path).catch(() => null);
-    if (info?.isDirectory() && info.mtimeMs < hourAgo) await rm(path, { recursive: true, force: true }).catch(() => {});
+    const info = await lstat(path).catch(() => null);
+    if (!info?.isDirectory() || info.mtimeMs >= hourAgo) continue;
+    if (typeof process.getuid === 'function' && info.uid !== process.getuid()) continue;
+    const owner = Number(await readFile(join(path, OWNER_FILE), 'utf8').catch(() => ''));
+    if (!(owner > 0) || isAlive(owner)) continue;
+    await rm(path, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
   }
 }
 
@@ -123,7 +153,9 @@ async function readPrefix(file, length) {
   }
 }
 
-function spawnCollect(command, args, stdin, killAfterMs, bodyFile, cap, onAbort) {
+const MAX_HEADER_BYTES = 8 * 1024 * 1024;
+
+function spawnCollect(command, args, stdin, killAfterMs, bodyFile, cap, headerFile, discard, onAbort) {
   return new Promise((resolve) => {
     let child;
     try {
@@ -148,10 +180,29 @@ function spawnCollect(command, args, stdin, killAfterMs, bodyFile, cap, onAbort)
     let spawnError;
     let written = 0;
     let sizeExceeded = false;
+    let sinkError;
     const sink = createWriteStream(bodyFile, { mode: 0o600 });
     const sinkDone = new Promise((done) => sink.on('close', done));
+    // Disk full, file too large, …: stop curl and report, never crash.
+    sink.on('error', (error) => {
+      sinkError = error;
+      killCurl();
+    });
+    let headersExceeded = false;
+    const headerWatch = setInterval(() => {
+      let size = 0;
+      try {
+        size = statSync(headerFile).size;
+      } catch {
+        return;
+      }
+      if (size > MAX_HEADER_BYTES) {
+        headersExceeded = true;
+        killCurl();
+      }
+    }, 100);
     child.stdout.on('data', (chunk) => {
-      if (sizeExceeded) return;
+      if (discard || sizeExceeded || sinkError) return;
       const room = cap - written;
       if (chunk.length > room) {
         sizeExceeded = true;
@@ -189,7 +240,8 @@ function spawnCollect(command, args, stdin, killAfterMs, bodyFile, cap, onAbort)
       clearTimeout(timer);
       sink.end();
       await sinkDone;
-      resolve({ sizeExceeded, code, signal, stderr: Buffer.concat(err).toString('utf8'), spawnError });
+      clearInterval(headerWatch);
+      resolve({ sizeExceeded, headersExceeded, sinkError, code, signal, stderr: Buffer.concat(err).toString('utf8'), spawnError });
     });
     child.stdin.on('error', () => {}); // curl may exit before reading its input
     if (stdin !== undefined) child.stdin.end(stdin);

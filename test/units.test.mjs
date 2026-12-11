@@ -267,6 +267,8 @@ describe('curl option checks', () => {
 
   it('review pass 5: --max-filesize can only lower the cap, sizes in plain bytes', () => {
     assert.equal(ok(['--max-filesize', '0', 'http://x']).maxFilesize, null);
+    assert.deepEqual(ok(['--max-redirs', '-1', 'http://x']).args.slice(0, 2), ['--max-redirs', '50']);
+    assert.deepEqual(ok(['--max-redirs', '5', 'http://x']).args.slice(0, 2), ['--max-redirs', '5']);
     const clamped = ok(['-m', '2000000', 'http://x']);
     assert.equal(clamped.maxTime, 3600);
     assert.deepEqual(clamped.args.slice(0, 2), ['-m', '3600'], 'curl gets the clamped value');
@@ -445,6 +447,17 @@ GET http://x/g
     for (const line of ['GET http://x/{{a}/b', 'GET http://x/a{{', 'GET {{host', 'GET http://x/{a}/b']) {
       assert.equal(parseDocument(line).blocks[0].problems.length, 0, line);
     }
+  });
+
+  it('review pass 7: the variable budget stops resolution before resolving', () => {
+    const v = new Map([['a', 'x'.repeat(1000)], ['b', '{{a}}'.repeat(100)]]);
+    for (let k = 1; k <= 2500; k++) v.set(`v${k}`, '{{b}}'.repeat(10));
+    const { substitute } = makeSubstituter(v);
+    const started = Date.now();
+    const used = process.memoryUsage().heapUsed;
+    substitute(Array.from({ length: 2500 }, (_, k) => `{{v${k + 1}}}`).join(''));
+    assert.ok(Date.now() - started < 3000);
+    assert.ok(process.memoryUsage().heapUsed - used < 200 * 1024 * 1024);
   });
 
   it('first request in a selection', () => {
