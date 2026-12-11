@@ -35,6 +35,10 @@
           "named": true
         },
         {
+          "type": "line_continuation",
+          "named": true
+        },
+        {
           "type": "raw_string",
           "named": true
         },

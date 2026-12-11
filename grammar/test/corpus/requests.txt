@@ -507,3 +507,23 @@ Content-Type: application/json
       (header_name)
       (value))
     (body)))
+
+========================================================================
+Inline comment after a request line
+========================================================================
+
+GET http://x/a # note
+https://x/b // note
+
+---
+
+(document
+  (request
+    (request_line
+      (method)
+      (url)))
+  (comment)
+  (request
+    (request_line
+      (url)))
+  (comment))

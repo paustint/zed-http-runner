@@ -416,3 +416,47 @@ GET http://x/4
     (request_line
       (method)
       (url))))
+
+========================================================================
+Expansions stay on their line; glued continuations continue the word
+========================================================================
+
+curl http://x/1 ${a'b
+GET http://y/2
+curl $'\c' http://x/3
+curl http://x/4\
+#frag \
+  -H 'a: b' 2>&1
+
+---
+
+(document
+  (curl_command
+    (command_name)
+    (argument
+      (word))
+    (argument
+      (expansion)))
+  (request
+    (request_line
+      (method)
+      (url)))
+  (curl_command
+    (command_name)
+    (argument
+      (ansi_c_string
+        (escape_sequence)))
+    (argument
+      (word)))
+  (curl_command
+    (command_name)
+    (argument
+      (word)
+      (line_continuation)
+      (word))
+    (line_continuation)
+    (option)
+    (argument
+      (raw_string
+        (string_content)))
+    (shell_operator)))

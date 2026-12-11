@@ -167,7 +167,8 @@ module.exports = grammar({
     _immediate_url_text: _ => token.immediate(prec(PREC.immediate, /[^\s{]+|\{/)),
 
     _bare_url: $ => prec.right(seq(
-      token(prec(PREC.keyword, /https?:\/\/[^\s{]*/)),
+      // No backslash: in `curl http://x\⏎` the URL is a curl word.
+      token(prec(PREC.keyword, /https?:\/\/[^\s{\\]*/)),
       repeat(choice($._immediate_variable, $._immediate_url_text)),
     )),
 
@@ -218,7 +219,7 @@ module.exports = grammar({
 
     // Anything that would make a shell do more than run curl. The CLI
     // refuses commands containing these; the grammar only flags them.
-    shell_operator: _ => token(choice('|', '||', '&', '&&', ';', ';;', '<', '>', '>>', '<<', '(', ')', '2>', '2>&1', '&>')),
+    shell_operator: _ => token(prec(PREC.option, choice('|', '||', '&', '&&', ';', ';;', '<', '>', '>>', '<<', '(', ')', '2>', '2>&1', '&>'))),
 
     argument: $ => prec.right(seq(
       $._segment,
@@ -236,18 +237,20 @@ module.exports = grammar({
     ),
 
     _immediate_segment: $ => choice(
+      // `word\⏎` glued to the word: the next line continues the same word.
+      alias(token.immediate(prec(PREC.immediate, /\\\r?\n/)), $.line_continuation),
       alias($._immediate_raw_string, $.raw_string),
       alias($._immediate_ansi_c_string, $.ansi_c_string),
       alias($._immediate_string, $.string),
       alias(token.immediate(prec(PREC.immediate, new RegExp(`([^${WORD_STOP}]|\\\\[^\\r\\n])+`))), $.word),
-      alias(token.immediate(/\$\{[^}\r\n]*\}|\$\([^)\r\n]*\)?|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9#?*@!$-]|\x60[^\x60\r\n]*\x60?/), $.expansion),
+      alias(token.immediate(/\$\{[^}\r\n]*\}?|\$\([^)\r\n]*\)?|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9#?*@!$-]|\x60[^\x60\r\n]*\x60?/), $.expansion),
       alias(token.immediate(prec(-1, '$')), $.word),
     ),
 
     word: _ => token(prec(PREC.word, new RegExp(`([^${WORD_STOP}#]|\\\\[^\\r\\n])([^${WORD_STOP}]|\\\\[^\\r\\n])*`))),
 
     // $VAR, ${VAR}, $(cmd), `cmd`: highlighted so they stand out; never run.
-    expansion: _ => token(/\$\{[^}\r\n]*\}|\$\([^)\r\n]*\)?|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9#?*@!$-]|\x60[^\x60\r\n]*\x60?/),
+    expansion: _ => token(/\$\{[^}\r\n]*\}?|\$\([^)\r\n]*\)?|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9#?*@!$-]|\x60[^\x60\r\n]*\x60?/),
 
     // '…' : no escapes at all.
     raw_string: $ => seq(
@@ -266,7 +269,7 @@ module.exports = grammar({
       token(prec(PREC.keyword, "$'")),
       repeat(choice(
         alias(token.immediate(/[^'\\]+/), $.string_content),
-        alias(token.immediate(/\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|[^\r\n]|\r?\n)/), $.escape_sequence),
+        alias(token.immediate(/\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c[^'\r\n]|[^\r\n]|\r?\n)/), $.escape_sequence),
       )),
       token.immediate("'"),
     ),
@@ -274,7 +277,7 @@ module.exports = grammar({
       token.immediate(prec(PREC.immediate, "$'")),
       repeat(choice(
         alias(token.immediate(/[^'\\]+/), $.string_content),
-        alias(token.immediate(/\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|[^\r\n]|\r?\n)/), $.escape_sequence),
+        alias(token.immediate(/\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c[^'\r\n]|[^\r\n]|\r?\n)/), $.escape_sequence),
       )),
       token.immediate("'"),
     ),
@@ -293,7 +296,7 @@ module.exports = grammar({
     _string_part: $ => choice(
       alias(token.immediate(/[^"\\$\x60]+/), $.string_content),
       alias(token.immediate(/\\[^\r\n]|\\\r?\n/), $.escape_sequence),
-      alias(token.immediate(/\$\{[^}\r\n]*\}|\$\([^)\r\n]*\)?|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9#?*@!$-]|\x60[^\x60\r\n]*\x60?/), $.expansion),
+      alias(token.immediate(/\$\{[^}\r\n]*\}?|\$\([^)\r\n]*\)?|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9#?*@!$-]|\x60[^\x60\r\n]*\x60?/), $.expansion),
       alias(token.immediate('$'), $.string_content),
     ),
 
