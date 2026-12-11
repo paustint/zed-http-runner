@@ -315,3 +315,29 @@ X-Var: {{a}}{b}{{c}} # tail
       (value
         (variable)
         (variable)))))
+
+========================================================================
+Separator titles that look like requests
+========================================================================
+
+### POST a JSON body
+### curl example
+### https://example.com
+### @var = 1
+GET http://x/
+
+---
+
+(document
+  (separator
+    (title))
+  (separator
+    (title))
+  (separator
+    (title))
+  (separator
+    (title))
+  (request
+    (request_line
+      (method)
+      (url))))

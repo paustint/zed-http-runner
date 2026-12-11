@@ -87,7 +87,8 @@ module.exports = grammar({
 
     separator: $ => seq(
       token(prec(PREC.separator, /###+/)),
-      optional(field('title', alias(token.immediate(/[^\r\n]+/), $.title))),
+      // The rest of the line, even if it reads like a request ("### POST a body").
+      optional(field('title', alias(token.immediate(prec(PREC.value, /[^\r\n]+/)), $.title))),
     ),
 
     _separator_line: $ => prec.right(seq($.separator, optional($._nl))),
