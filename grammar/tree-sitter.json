@@ -1,0 +1,20 @@
+{
+  "grammars": [
+    {
+      "name": "http_request",
+      "camelcase": "HttpRequest",
+      "scope": "source.http-request",
+      "path": ".",
+      "file-types": ["http", "rest"],
+      "highlights": "../languages/http-request/highlights.scm",
+      "injections": "../languages/http-request/injections.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "HTTP requests, curl commands and responses for zed-http-runner",
+    "links": { "repository": "https://example.invalid/zed-http-runner" }
+  },
+  "bindings": { "c": false, "go": false, "node": false, "python": false, "rust": false, "swift": false, "zig": false }
+}

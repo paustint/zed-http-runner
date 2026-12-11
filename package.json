@@ -1,0 +1,22 @@
+{
+  "name": "zed-http-runner",
+  "version": "0.1.0",
+  "private": true,
+  "description": "REST-client style request runner for the Zed editor: grammar, queries, task and CLI",
+  "type": "module",
+  "bin": {
+    "zed-http": "cli/zed-http.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "generate": "cd grammar && tree-sitter generate --abi 14",
+    "test:grammar": "cd grammar && tree-sitter test",
+    "test:cli": "node --test test/",
+    "test": "npm run test:grammar && npm run test:cli"
+  },
+  "devDependencies": {
+    "tree-sitter-cli": "^0.27.2"
+  }
+}

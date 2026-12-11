@@ -1,0 +1,27 @@
+@host = localhost:8080
+@token = secret-token
+
+### Get items
+GET http://{{host}}/items?limit=5 HTTP/1.1
+Accept: application/json
+Authorization: Bearer {{token}}
+
+### Create item
+# @name create
+POST http://{{host}}/items
+Content-Type: application/json
+
+{
+  "name": "widget",
+  "price": 9.99,
+  "tags": ["a", "b"]
+}
+
+###
+https://example.com/health
+
+### XML body
+PUT http://{{host}}/items/1
+Content-Type: application/xml
+
+<item><name>widget</name></item>

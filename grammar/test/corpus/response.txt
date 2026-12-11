@@ -1,0 +1,88 @@
+========================================================================
+Response document with JSON body
+========================================================================
+
+# GET http://localhost:8080/items -> 200 OK · 12 ms · 64 B
+HTTP/1.1 200 OK
+content-type: application/json; charset=utf-8
+content-length: 64
+
+{
+  "items": [
+    {
+      "name": "### not a separator"
+    }
+  ]
+}
+
+---
+
+(document
+  (comment)
+  (response
+    (status_line
+      (http_version)
+      (status_code)
+      (reason_phrase))
+    (header
+      (header_name)
+      (value))
+    (header
+      (header_name)
+      (value))
+    (body)))
+
+========================================================================
+HTTP/2 response without reason phrase and no body
+========================================================================
+
+HTTP/2 204
+date: Thu, 10 Dec 2026 21:03:04 GMT
+
+---
+
+(document
+  (response
+    (status_line
+      (http_version)
+      (status_code))
+    (header
+      (header_name)
+      (value))))
+
+========================================================================
+Response body with blank lines and comment-like lines
+========================================================================
+
+HTTP/1.1 500 Internal Server Error
+content-type: text/plain
+
+# not a comment
+
+GET not a request
+
+---
+
+(document
+  (response
+    (status_line
+      (http_version)
+      (status_code)
+      (reason_phrase))
+    (header
+      (header_name)
+      (value))
+    (body)))
+
+========================================================================
+Error document is only comments
+========================================================================
+
+# zed-http: request failed
+# curl: (7) Failed to connect to localhost port 1 after 0 ms: Couldn't connect to server
+
+---
+
+(document
+  (comment)
+  (comment))

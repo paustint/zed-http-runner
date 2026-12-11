@@ -1,0 +1,341 @@
+========================================================================
+Chrome copy as cURL (bash), multi-line
+========================================================================
+
+curl 'https://api.example.com/v1/items?limit=20' \
+  -H 'accept: application/json, text/plain, */*' \
+  -b '_ga=GA1.1.123; session=abc123' \
+  -H 'sec-ch-ua: "Chromium";v="131", "Not_A Brand";v="24"' \
+  --data-raw '{"name":"widget","tags":["a","b"]}'
+
+---
+
+(document
+  (curl_command
+    (command_name)
+    (argument
+      (raw_string
+        (string_content)))
+    (line_continuation)
+    (option)
+    (argument
+      (raw_string
+        (string_content)))
+    (line_continuation)
+    (option)
+    (argument
+      (raw_string
+        (string_content)))
+    (line_continuation)
+    (option)
+    (argument
+      (raw_string
+        (string_content)))
+    (line_continuation)
+    (option)
+    (argument
+      (raw_string
+        (string_content)))))
+
+========================================================================
+Chrome ANSI-C quoted body
+========================================================================
+
+curl 'https://api.example.com/v1/notes' \
+  -H 'content-type: application/json' \
+  --data-raw $'{"note":"it\'s here\\nline two","e":"\u00e9","x":"\x41"}'
+
+---
+
+(document
+  (curl_command
+    (command_name)
+    (argument
+      (raw_string
+        (string_content)))
+    (line_continuation)
+    (option)
+    (argument
+      (raw_string
+        (string_content)))
+    (line_continuation)
+    (option)
+    (argument
+      (ansi_c_string
+        (string_content)
+        (escape_sequence)
+        (string_content)
+        (escape_sequence)
+        (string_content)
+        (escape_sequence)
+        (string_content)
+        (escape_sequence)
+        (string_content)))))
+
+========================================================================
+Firefox single line with --compressed and -X
+========================================================================
+
+curl 'https://example.com/graphql' --compressed -X POST -H 'Accept: */*' -H 'Cookie: a=b; c=d' --data-raw '{"query":"{ viewer { id } }"}'
+
+---
+
+(document
+  (curl_command
+    (command_name)
+    (argument
+      (raw_string
+        (string_content)))
+    (option)
+    (option)
+    (argument
+      (word))
+    (option)
+    (argument
+      (raw_string
+        (string_content)))
+    (option)
+    (argument
+      (raw_string
+        (string_content)))
+    (option)
+    (argument
+      (raw_string
+        (string_content)))))
+
+========================================================================
+Double quotes, escapes and expansions
+========================================================================
+
+curl -X DELETE "https://example.com/items/$ID" -H "Authorization: Bearer ${TOKEN}" -d "{\"a\":\"\$1\"}" -H "X-Cmd: $(whoami)" `date`
+
+---
+
+(document
+  (curl_command
+    (command_name)
+    (option)
+    (argument
+      (word))
+    (argument
+      (string
+        (string_content)
+        (expansion)))
+    (option)
+    (argument
+      (string
+        (string_content)
+        (expansion)))
+    (option)
+    (argument
+      (string
+        (string_content)
+        (escape_sequence)
+        (string_content)
+        (escape_sequence)
+        (string_content)
+        (escape_sequence)
+        (escape_sequence)
+        (string_content)
+        (escape_sequence)
+        (string_content)))
+    (option)
+    (argument
+      (string
+        (string_content)
+        (expansion)))
+    (argument
+      (expansion))))
+
+========================================================================
+Concatenated segments and escaped bare words
+========================================================================
+
+curl https://example.com/a'b c'"d"\ e -H X-A:\ b
+
+---
+
+(document
+  (curl_command
+    (command_name)
+    (argument
+      (word)
+      (raw_string
+        (string_content))
+      (string
+        (string_content))
+      (word))
+    (option)
+    (argument
+      (word))))
+
+========================================================================
+Short options with attached values
+========================================================================
+
+curl -XPOST -sSL -H'X-A: 1' -m10 http://localhost:8080/
+
+---
+
+(document
+  (curl_command
+    (command_name)
+    (option)
+    (option)
+    (option)
+    (argument
+      (raw_string
+        (string_content)))
+    (option)
+    (argument
+      (word))))
+
+========================================================================
+Shell operators are parsed, not errors
+========================================================================
+
+curl 'https://example.com/d' | jq . && echo done; rm -rf / > out.txt
+
+---
+
+(document
+  (curl_command
+    (command_name)
+    (argument
+      (raw_string
+        (string_content)))
+    (shell_operator)
+    (argument
+      (word))
+    (argument
+      (word))
+    (shell_operator)
+    (argument
+      (word))
+    (argument
+      (word))
+    (shell_operator)
+    (argument
+      (word))
+    (option)
+    (argument
+      (word))
+    (shell_operator)
+    (argument
+      (word))))
+
+========================================================================
+Trailing comment ends the command
+========================================================================
+
+curl https://example.com/a # comment \
+curl https://example.com/b
+
+---
+
+(document
+  (curl_command
+    (command_name)
+    (argument
+      (word))
+    (comment))
+  (curl_command
+    (command_name)
+    (argument
+      (word))))
+
+========================================================================
+Multi-line single-quoted body
+========================================================================
+
+curl http://localhost/x --data-raw '{
+  "a": 1,
+  "b": [1, 2]
+}' -H 'content-type: application/json'
+
+---
+
+(document
+  (curl_command
+    (command_name)
+    (argument
+      (word))
+    (option)
+    (argument
+      (raw_string
+        (string_content)))
+    (option)
+    (argument
+      (raw_string
+        (string_content)))))
+
+========================================================================
+Curl at end of file without newline
+========================================================================
+
+curl http://localhost/x -H 'a: b'
+---
+
+(document
+  (curl_command
+    (command_name)
+    (argument
+      (word))
+    (option)
+    (argument
+      (raw_string
+        (string_content)))))
+
+========================================================================
+Consecutive curl commands
+========================================================================
+
+curl http://localhost/1
+curl http://localhost/2 \
+  -H 'x: y'
+curl http://localhost/3
+
+---
+
+(document
+  (curl_command
+    (command_name)
+    (argument
+      (word)))
+  (curl_command
+    (command_name)
+    (argument
+      (word))
+    (line_continuation)
+    (option)
+    (argument
+      (raw_string
+        (string_content))))
+  (curl_command
+    (command_name)
+    (argument
+      (word))))
+
+========================================================================
+Argument that looks like a request start
+========================================================================
+
+curl -X GET http://localhost/x -d @data.json -H '@not-a-var: 1'
+
+---
+
+(document
+  (curl_command
+    (command_name)
+    (option)
+    (argument
+      (word))
+    (argument
+      (word))
+    (option)
+    (argument
+      (word))
+    (option)
+    (argument
+      (raw_string
+        (string_content)))))

@@ -1,0 +1,317 @@
+========================================================================
+Simple GET
+========================================================================
+
+GET https://example.com/
+
+---
+
+(document
+  (request
+    (request_line
+      (method)
+      (url))))
+
+========================================================================
+Request line with version, headers and variables
+========================================================================
+
+GET http://{{host}}/items?limit=5 HTTP/1.1
+Accept: application/json
+Authorization: Bearer {{token}}
+
+---
+
+(document
+  (request
+    (request_line
+      (method)
+      (url
+        (variable))
+      (http_version))
+    (header
+      (header_name)
+      (value))
+    (header
+      (header_name)
+      (value
+        (variable)))))
+
+========================================================================
+JSON body after blank line ends at separator
+========================================================================
+
+### Create item
+# @name create
+POST http://localhost:8080/items
+Content-Type: application/json
+
+{
+  "name": "widget",
+
+  "tags": ["a", "b"]
+}
+
+### Next
+GET http://localhost:8080/items
+
+---
+
+(document
+  (separator
+    (title))
+  (comment)
+  (request
+    (request_line
+      (method)
+      (url))
+    (header
+      (header_name)
+      (value))
+    (body))
+  (separator
+    (title))
+  (request
+    (request_line
+      (method)
+      (url))))
+
+========================================================================
+Body directly after headers
+========================================================================
+
+POST http://localhost/a
+Content-Type: application/json
+{"a": 1}
+
+---
+
+(document
+  (request
+    (request_line
+      (method)
+      (url))
+    (header
+      (header_name)
+      (value))
+    (body)))
+
+========================================================================
+Body after several blank lines
+========================================================================
+
+POST http://localhost/a
+X: y
+
+
+
+[1, 2]
+
+---
+
+(document
+  (request
+    (request_line
+      (method)
+      (url))
+    (header
+      (header_name)
+      (value))
+    (body)))
+
+========================================================================
+Requests separated by a comment only
+========================================================================
+
+GET http://localhost/a
+X-A: 1
+
+# second request
+GET http://localhost/b
+// third
+GET http://localhost/c
+
+---
+
+(document
+  (request
+    (request_line
+      (method)
+      (url))
+    (header
+      (header_name)
+      (value)))
+  (comment)
+  (request
+    (request_line
+      (method)
+      (url))
+    (comment))
+  (request
+    (request_line
+      (method)
+      (url))))
+
+========================================================================
+Comment between headers
+========================================================================
+
+GET http://localhost/a
+X-A: 1
+# X-B: 2
+X-C: 3
+
+---
+
+(document
+  (request
+    (request_line
+      (method)
+      (url))
+    (header
+      (header_name)
+      (value))
+    (comment)
+    (header
+      (header_name)
+      (value))))
+
+========================================================================
+Bare URL request
+========================================================================
+
+https://example.com/health
+
+---
+
+(document
+  (request
+    (request_line
+      (url))))
+
+========================================================================
+File variables
+========================================================================
+
+@host = localhost:8080
+@base = http://{{host}}/api
+@empty =
+
+---
+
+(document
+  (variable_declaration
+    (variable_name)
+    (value))
+  (variable_declaration
+    (variable_name)
+    (value
+      (variable)))
+  (variable_declaration
+    (variable_name)))
+
+========================================================================
+Body text that starts with a method word
+========================================================================
+
+POST http://localhost/notes
+Content-Type: text/plain
+
+GETTING STARTED
+### not a separator?
+
+---
+
+(document
+  (request
+    (request_line
+      (method)
+      (url))
+    (header
+      (header_name)
+      (value))
+    (body))
+  (separator
+    (title)))
+
+========================================================================
+CRLF line endings
+========================================================================
+
+GET http://localhost/a
+X-A: 1
+
+{"a":1}
+
+---
+
+(document
+  (request
+    (request_line
+      (method)
+      (url))
+    (header
+      (header_name)
+      (value))
+    (body)))
+
+========================================================================
+Request at end of file without newline
+========================================================================
+
+GET http://localhost/a
+X-A: 1
+---
+
+(document
+  (request
+    (request_line
+      (method)
+      (url))
+    (header
+      (header_name)
+      (value))))
+
+========================================================================
+Separator variants
+========================================================================
+
+###
+### Login request
+######
+
+---
+
+(document
+  (separator)
+  (separator
+    (title))
+  (separator))
+
+========================================================================
+Header values that look like other constructs
+========================================================================
+
+GET http://localhost/a
+Referer: https://example.com/page
+X-Hash: ### not a separator
+X-Var: {{a}}{b}{{c}} # tail
+
+---
+
+(document
+  (request
+    (request_line
+      (method)
+      (url))
+    (header
+      (header_name)
+      (value))
+    (header
+      (header_name)
+      (value))
+    (header
+      (header_name)
+      (value
+        (variable)
+        (variable)))))

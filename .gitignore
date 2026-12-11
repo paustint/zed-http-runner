@@ -1,0 +1,10 @@
+node_modules/
+/target/
+# Zed clones the grammar repository here when installing the dev extension.
+/grammars/
+*.wasm
+!/test/fixtures/**/*.wasm
+/.cache/
+/tmp/
+grammar/build/
+grammar/*.wasm

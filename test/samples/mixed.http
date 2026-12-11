@@ -1,0 +1,9 @@
+# requests separated only by comments
+curl https://example.com/a -H "X-Trace: 1"
+# second one
+curl -X DELETE "https://example.com/b/$ID"
+
+GET https://example.com/c
+
+// then a curl right after a plain request
+curl 'https://example.com/d' | jq .
