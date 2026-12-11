@@ -374,3 +374,45 @@ curl http://x/c
     (command_name)
     (argument
       (word))))
+
+========================================================================
+# glued to a word is not a comment; backticks stay on their line
+========================================================================
+
+curl -H 'a: b'#x \
+  http://x/1
+curl -H#x \
+  http://x/2
+curl http://x/3 `unclosed
+
+GET http://x/4
+
+---
+
+(document
+  (curl_command
+    (command_name)
+    (option)
+    (argument
+      (raw_string
+        (string_content))
+      (word))
+    (line_continuation)
+    (argument
+      (word)))
+  (curl_command
+    (command_name)
+    (option)
+    (line_continuation)
+    (argument
+      (word)))
+  (curl_command
+    (command_name)
+    (argument
+      (word))
+    (argument
+      (expansion)))
+  (request
+    (request_line
+      (method)
+      (url))))

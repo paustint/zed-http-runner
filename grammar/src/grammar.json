@@ -261,7 +261,7 @@
       "type": "TOKEN",
       "content": {
         "type": "PREC",
-        "value": 7,
+        "value": 8,
         "content": {
           "type": "PATTERN",
           "value": "\\{\\{[^}\\r\\n]*\\}\\}"
@@ -274,7 +274,7 @@
         "type": "IMMEDIATE_TOKEN",
         "content": {
           "type": "PREC",
-          "value": 7,
+          "value": 8,
           "content": {
             "type": "PATTERN",
             "value": "\\{\\{[^}\\r\\n]*\\}\\}"
@@ -559,7 +559,7 @@
       "type": "IMMEDIATE_TOKEN",
       "content": {
         "type": "PREC",
-        "value": 6,
+        "value": 7,
         "content": {
           "type": "PATTERN",
           "value": "[^\\s{]+|\\{"
@@ -797,7 +797,7 @@
         "value": 4,
         "content": {
           "type": "PATTERN",
-          "value": "--?[A-Za-z0-9][A-Za-z0-9.-]*"
+          "value": "--?[A-Za-z0-9][^\\s'\"\\\\;&|<>()\\x60$]*"
         }
       }
     },
@@ -966,7 +966,7 @@
             "type": "IMMEDIATE_TOKEN",
             "content": {
               "type": "PREC",
-              "value": 6,
+              "value": 7,
               "content": {
                 "type": "PATTERN",
                 "value": "([^\\s'\"\\\\;&|<>()\\x60$]|\\\\[^\\r\\n])+"
@@ -982,7 +982,7 @@
             "type": "IMMEDIATE_TOKEN",
             "content": {
               "type": "PATTERN",
-              "value": "\\$\\{[^}\\r\\n]*\\}|\\$\\([^)\\r\\n]*\\)?|\\$[A-Za-z_][A-Za-z0-9_]*|\\$[0-9#?*@!$-]|\\x60[^\\x60]*\\x60?"
+              "value": "\\$\\{[^}\\r\\n]*\\}|\\$\\([^)\\r\\n]*\\)?|\\$[A-Za-z_][A-Za-z0-9_]*|\\$[0-9#?*@!$-]|\\x60[^\\x60\\r\\n]*\\x60?"
             }
           },
           "named": true,
@@ -1021,7 +1021,7 @@
       "type": "TOKEN",
       "content": {
         "type": "PATTERN",
-        "value": "\\$\\{[^}\\r\\n]*\\}|\\$\\([^)\\r\\n]*\\)?|\\$[A-Za-z_][A-Za-z0-9_]*|\\$[0-9#?*@!$-]|\\x60[^\\x60]*\\x60?"
+        "value": "\\$\\{[^}\\r\\n]*\\}|\\$\\([^)\\r\\n]*\\)?|\\$[A-Za-z_][A-Za-z0-9_]*|\\$[0-9#?*@!$-]|\\x60[^\\x60\\r\\n]*\\x60?"
       }
     },
     "raw_string": {
@@ -1067,7 +1067,7 @@
           "type": "IMMEDIATE_TOKEN",
           "content": {
             "type": "PREC",
-            "value": 6,
+            "value": 7,
             "content": {
               "type": "STRING",
               "value": "'"
@@ -1165,7 +1165,7 @@
           "type": "IMMEDIATE_TOKEN",
           "content": {
             "type": "PREC",
-            "value": 6,
+            "value": 7,
             "content": {
               "type": "STRING",
               "value": "$'"
@@ -1243,7 +1243,7 @@
           "type": "IMMEDIATE_TOKEN",
           "content": {
             "type": "PREC",
-            "value": 6,
+            "value": 7,
             "content": {
               "type": "STRING",
               "value": "\""
@@ -1299,7 +1299,7 @@
             "type": "IMMEDIATE_TOKEN",
             "content": {
               "type": "PATTERN",
-              "value": "\\$\\{[^}\\r\\n]*\\}|\\$\\([^)\\r\\n]*\\)?|\\$[A-Za-z_][A-Za-z0-9_]*|\\$[0-9#?*@!$-]|\\x60[^\\x60]*\\x60?"
+              "value": "\\$\\{[^}\\r\\n]*\\}|\\$\\([^)\\r\\n]*\\)?|\\$[A-Za-z_][A-Za-z0-9_]*|\\$[0-9#?*@!$-]|\\x60[^\\x60\\r\\n]*\\x60?"
             }
           },
           "named": true,

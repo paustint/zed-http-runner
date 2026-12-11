@@ -42,13 +42,15 @@ const PREC = {
   // block, except `###`.
   body_more: 4,
   separator: 5,
+  // A shell comment inside a curl command (`#` at the start of a word).
+  curl_comment: 6,
   // A quoted or bare segment glued to the previous one (no blank between)
-  // continues the same shell word.
-  immediate: 6,
+  // continues the same shell word, even if it starts with `#`.
+  immediate: 7,
   // Free text after `:` or `=` runs to the end of the line, even when it
   // looks like a URL or a separator; `{{var}}` beats the lone `{` chunk.
   value: 6,
-  variable: 7,
+  variable: 8,
 };
 
 // Characters that end an unquoted shell word.
@@ -201,12 +203,14 @@ module.exports = grammar({
         $.shell_operator,
         $.line_continuation,
         // In a shell, `#` at the start of a word starts a comment, even `###`.
-        alias(token(prec(PREC.immediate, /#[^\r\n]*/)), $.comment),
+        alias(token(prec(PREC.curl_comment, /#[^\r\n]*/)), $.comment),
       )),
       optional($._nl),
     )),
 
-    option: _ => token(prec(PREC.option, /--?[A-Za-z0-9][A-Za-z0-9.-]*/)),
+    // The whole shell word: `-H#x` and `-XPOST` are one option with an
+    // attached value, as curl reads them.
+    option: _ => token(prec(PREC.option, /--?[A-Za-z0-9][^\s'"\\;&|<>()\x60$]*/)),
 
     // Anything that would make a shell do more than run curl. The CLI
     // refuses commands containing these; the grammar only flags them.
@@ -232,14 +236,14 @@ module.exports = grammar({
       alias($._immediate_ansi_c_string, $.ansi_c_string),
       alias($._immediate_string, $.string),
       alias(token.immediate(prec(PREC.immediate, new RegExp(`([^${WORD_STOP}]|\\\\[^\\r\\n])+`))), $.word),
-      alias(token.immediate(/\$\{[^}\r\n]*\}|\$\([^)\r\n]*\)?|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9#?*@!$-]|\x60[^\x60]*\x60?/), $.expansion),
+      alias(token.immediate(/\$\{[^}\r\n]*\}|\$\([^)\r\n]*\)?|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9#?*@!$-]|\x60[^\x60\r\n]*\x60?/), $.expansion),
       alias(token.immediate(prec(-1, '$')), $.word),
     ),
 
     word: _ => token(prec(PREC.word, new RegExp(`([^${WORD_STOP}#]|\\\\[^\\r\\n])([^${WORD_STOP}]|\\\\[^\\r\\n])*`))),
 
     // $VAR, ${VAR}, $(cmd), `cmd`: highlighted so they stand out; never run.
-    expansion: _ => token(/\$\{[^}\r\n]*\}|\$\([^)\r\n]*\)?|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9#?*@!$-]|\x60[^\x60]*\x60?/),
+    expansion: _ => token(/\$\{[^}\r\n]*\}|\$\([^)\r\n]*\)?|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9#?*@!$-]|\x60[^\x60\r\n]*\x60?/),
 
     // '…' : no escapes at all.
     raw_string: $ => seq(
@@ -285,7 +289,7 @@ module.exports = grammar({
     _string_part: $ => choice(
       alias(token.immediate(/[^"\\$\x60]+/), $.string_content),
       alias(token.immediate(/\\[^\r\n]|\\\r?\n/), $.escape_sequence),
-      alias(token.immediate(/\$\{[^}\r\n]*\}|\$\([^)\r\n]*\)?|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9#?*@!$-]|\x60[^\x60]*\x60?/), $.expansion),
+      alias(token.immediate(/\$\{[^}\r\n]*\}|\$\([^)\r\n]*\)?|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9#?*@!$-]|\x60[^\x60\r\n]*\x60?/), $.expansion),
       alias(token.immediate('$'), $.string_content),
     ),
 
