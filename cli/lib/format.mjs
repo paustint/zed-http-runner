@@ -66,6 +66,22 @@ export function hasModelineMarker(text) {
  * True if raw bytes, read as Latin-1 or as UTF-16 (either byte order and
  * alignment, as Zed may detect), contain a modeline marker or a #! line.
  */
+// Bodies Zed shows in its image viewer (never as text), by their bytes, not
+// by what the server's Content-Type claims.
+export function looksLikeImage(buf) {
+  const b = buf;
+  const ascii = (start, text) => b.subarray(start, start + text.length).toString('latin1') === text;
+  return (
+    ascii(0, '\x89PNG\r\n\x1a\n') ||
+    (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) ||
+    ascii(0, 'GIF87a') ||
+    ascii(0, 'GIF89a') ||
+    (ascii(0, 'RIFF') && ascii(8, 'WEBP')) ||
+    (b[0] === 0 && b[1] === 0 && b[2] === 1 && b[3] === 0) ||
+    (ascii(4, 'ftypavif') || ascii(4, 'ftypavis'))
+  );
+}
+
 export function bytesHaveModelineMarker(buf) {
   const latin1 = buf.toString('latin1');
   // Files with ESC go through Zed's encoding detector; ISO-2022-JP escape
@@ -126,8 +142,20 @@ export function finalHeaderBlock(headersText) {
   const headers = [];
   let dropped = 0;
   for (const line of rest) {
-    if (HEADER_LINE.test(line)) headers.push(controlsToText(line));
-    else dropped++;
+    if (!HEADER_LINE.test(line)) {
+      dropped++;
+      continue;
+    }
+    const colon = line.indexOf(':');
+    const name = line.slice(0, colon);
+    if (/-\*-/.test(name)) {
+      dropped++; // a modeline marker in a header name
+      continue;
+    }
+    // `X-Index:` ends in a Vim marker ("ex:"). A blank before the colon
+    // breaks it and keeps a valid header line (a zero-width space would not).
+    const spaced = /(vi|vim|ex)([<>=]{0,2}\d+)?$/i.test(name.trimEnd()) ? `${name} :` : `${name}:`;
+    headers.push(controlsToText(spaced + line.slice(colon + 1)));
   }
   return { statusLine: statusLine.trim(), headers, dropped };
 }

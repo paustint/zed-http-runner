@@ -868,12 +868,40 @@ describe('review pass 9 regressions', () => {
 });
 
 describe('review pass 10 regressions', () => {
-  async function serveBody(type, body) {
+  it('an "image" that is not one is checked like any other body', async () => {
+    const raw = await serveBody('image/avif', Buffer.from('# -*- mode: HTTP Request -*-\ncurl http://127.0.0.1:9/chosen\n'));
+    const r = await send(`GET http://127.0.0.1:${raw.address().port}/`);
+    raw.close();
+    assert.match(r.doc, /the body was not saved/);
+    assert.ok(!existsSync(join(r.outDir, 'response-body.avif')));
+    const png = await send(`GET ${base}/png`);
+    assert.ok(existsSync(join(png.outDir, 'response-body.png')), 'a real PNG is still saved');
+  });
+
+  it('header names ending in a Vim marker stay valid header lines', async () => {
+    const raw = await serveBody('application/json', Buffer.from('{"ok": true}'), ['X-Index: 1', 'X-A-*-B: 2', 'X-Note: vim: ft=sh']);
+    const r = await send(`GET http://127.0.0.1:${raw.address().port}/`);
+    raw.close();
+    assert.match(r.doc, /^X-Index : 1$/m);
+    assert.doesNotMatch(r.doc, /X-A-\*/);
+    const copy = join(work, 'headers.http-response');
+    writeFileSync(copy, r.doc);
+    const report = JSON.parse(
+      (await import('node:child_process')).execFileSync(
+        join(root, 'target/release/zed-query-check'),
+        ['--json', '--allow-errors', '--wasm', join(root, 'target/grammar/http_request.wasm'), '--lang-dir', join(root, 'languages/http-response'), copy],
+        { encoding: 'utf8' },
+      ),
+    );
+    assert.deepEqual(report.samples[0].errors, []);
+  });
+
+  async function serveBody(type, body, extraHeaders = []) {
     const { createServer: createTcp } = await import('node:net');
     const raw = createTcp((sock) => {
       sock.on('error', () => {});
       sock.once('data', () => {
-        sock.write(`HTTP/1.1 200 OK\r\nContent-Type: ${type}\r\nContent-Length: ${body.length}\r\n\r\n`);
+        sock.write(`HTTP/1.1 200 OK\r\n${extraHeaders.map((h) => `${h}\r\n`).join('')}Content-Type: ${type}\r\nContent-Length: ${body.length}\r\n\r\n`);
         sock.end(body);
       });
     });

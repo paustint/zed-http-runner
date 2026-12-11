@@ -572,6 +572,11 @@ in `test/`). The main ones:
     U+FFFD;
   - an ISO-2022-JP escape (`-*ESC(B-`) could hide a marker in a saved body;
     such views are checked too.
+- **pass 10** (Gemini):
+  - a server could skip the saved-body check by calling its text
+    `image/avif`; images are now recognised by their bytes;
+  - the zero-width space broke header lines such as `X-Index:` in the
+    response grammar; those names get a blank before the colon instead.
 
 ## Layout
 
