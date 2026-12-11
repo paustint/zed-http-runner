@@ -29,6 +29,9 @@ node scripts/demo-server.mjs                     # leave running; serves http://
 
 Then in Zed:
 
+0. If the community extensions "HTTP" (ToyVoDev/zed-http) or "REST Client"
+   (OgDev-01/zed-restclient) are installed, uninstall them. They also claim
+   `.http` files, and which one wins is not defined.
 1. **Command palette → `zed: install dev extension` → pick the repo directory.**
    Expect: "HTTP Request Runner" listed under installed extensions. Zed clones
    the grammar from `file://…` into `<repo>/grammars/`, then compiles it to

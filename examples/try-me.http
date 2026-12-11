@@ -35,4 +35,4 @@ GET {{base}}/redirect/2
 GET {{base}}/png
 
 ### Connection failure (nothing listens on port 9)
-curl http://127.0.0.1:9/
+curl -m 5 http://127.0.0.1:9/
