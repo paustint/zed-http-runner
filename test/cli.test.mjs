@@ -628,15 +628,68 @@ describe('review pass 4 regressions', () => {
     assert.ok(statSync(saved).size <= 1024 * 1024);
   });
 
+  it('a lowered cap bounds the body shown, keeps text as text, and names the limit', async () => {
+    const r = await send(`curl --max-filesize 5 --compressed ${base}/gzip`);
+    assert.equal(r.code, 1, r.doc);
+    assert.match(r.doc, /note: download stopped at the 5 B limit \(--max-filesize\)/);
+    const text = await send(`curl --max-filesize 1000 ${base}/large?bytes=100000`);
+    assert.match(text.doc, /note: download stopped at the 1000 B limit \(--max-filesize\)/);
+    assert.match(text.doc, /\n\nx{1000}\n$/, 'shown as text, exactly the cap');
+  });
+
   it('a pasted --max-filesize 0 does not lift the cap', async () => {
     const r = await send(`curl --max-filesize 0 ${base}/large?bytes=100000`, { env: { ZED_HTTP_MAX_FILESIZE: '1k' } });
     assert.notEqual(r.code, 0);
-    assert.match(r.doc, /curl: \(63\)/);
+    assert.match(r.doc, /download stopped at the 1\.0 KB limit \(ZED_HTTP_MAX_FILESIZE\)/);
   });
 
   it('downloads are capped (ZED_HTTP_MAX_FILESIZE, default 1G)', async () => {
     const r = await send(`GET ${base}/large?bytes=100000`, { env: { ZED_HTTP_MAX_FILESIZE: '1000' } });
     assert.notEqual(r.code, 0);
-    assert.match(r.doc, /curl: \(63\)/);
+    assert.match(r.doc, /download stopped at the 1000 B limit/);
+  });
+});
+
+describe('review pass 6 regressions', () => {
+  it('one budget for all substitutions in a request', async () => {
+    const vars = `@a = ${'x'.repeat(1000)}\n@b = ${'{{a}}'.repeat(1000)}\n`;
+    const started = Date.now();
+    const r = await send(undefined, { env: { ZED_SELECTED_TEXT: `${vars}curl http://127.0.0.1:9/ ${'-H {{b}} '.repeat(800)}` } });
+    assert.ok(Date.now() - started < 10000);
+    assert.notEqual(r.code, 3, r.stderr);
+    assert.ok(r.doc, 'a document is written');
+  });
+
+  it('curl stops when zed-http is killed outright (broken pipe), and its temp dir is cleaned next time', async () => {
+    const dir = mkdtempSync(join(work, 'kill-'));
+    const tmp = join(dir, 'tmp');
+    const { mkdirSync, utimesSync } = await import('node:fs');
+    mkdirSync(tmp);
+    const { spawnSync } = await import('node:child_process');
+    const tag = `killtest${Date.now()}`;
+    const child = spawn(process.execPath, [CLI, 'send', '--print', '--text', `curl '${base}/large?bytes=50000000&${tag}=1' --limit-rate 200k`], {
+      env: { PATH: process.env.PATH, HOME: dir, TMPDIR: tmp },
+    });
+    // Anchored: the node process's own arguments also contain the tag.
+    const running = () => spawnSync('pgrep', ['-f', `^curl .*${tag}`]).status === 0;
+    for (let k = 0; k < 50 && !running(); k++) await new Promise((r) => setTimeout(r, 100));
+    assert.ok(running(), 'curl is running');
+    child.kill('SIGKILL');
+    for (let k = 0; k < 50 && running(); k++) await new Promise((r) => setTimeout(r, 100));
+    assert.ok(!running(), 'curl stopped after zed-http was killed');
+    // The orphaned temp dir is removed by a later run once it is an hour old.
+    const [stale] = readdirSync(tmp).filter((f) => f.startsWith('zed-http-'));
+    assert.ok(stale);
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    utimesSync(join(tmp, stale), old, old);
+    // Async: the local server runs in this process.
+    const again = spawn(process.execPath, [CLI, 'send', '--print', '--text', `GET ${base}/echo`], { env: { PATH: process.env.PATH, HOME: dir, TMPDIR: tmp } });
+    await new Promise((r) => again.on('close', r));
+    assert.deepEqual(readdirSync(tmp).filter((f) => f === stale), []);
+  });
+
+  it('U+2028 in header values and variables is ordinary text', async () => {
+    const r = await send(undefined, { env: { ZED_SELECTED_TEXT: `@v = a b\nGET ${base}/echo?v={{v}}\nX-A: c d` } });
+    assert.equal(r.code, 0, r.doc);
   });
 });

@@ -241,7 +241,10 @@ export function parseCurlArgs(words, options = {}) {
         }
         // A pasted command cannot keep a hidden curl alive for days.
         maxTime = Math.min(seconds, MAX_PASTED_MAX_TIME);
-        if (seconds > MAX_PASTED_MAX_TIME) warnings.push(`${shown} ${value} lowered to ${MAX_PASTED_MAX_TIME} seconds`);
+        if (seconds > MAX_PASTED_MAX_TIME) {
+          warnings.push(`${shown} ${truncate(value, 20)} lowered to ${MAX_PASTED_MAX_TIME} seconds`);
+          value = String(MAX_PASTED_MAX_TIME); // what curl gets
+        }
         break;
       }
       case 'data':

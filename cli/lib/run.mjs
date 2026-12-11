@@ -1,17 +1,22 @@
 // Runs curl (never through a shell) and collects the final response.
+//
+// The body comes through curl's stdout into a file that zed-http writes
+// itself. So zed-http counts every byte after decompression (curl's own
+// --max-filesize counts compressed bytes), stops curl exactly at the cap,
+// and if zed-http is killed, curl dies too (broken pipe) instead of running
+// on unwatched. The --write-out summary goes to stderr.
 
 import { spawn } from 'node:child_process';
-import { createReadStream, createWriteStream, rmSync, statSync } from 'node:fs';
-import { pipeline } from 'node:stream/promises';
-import { copyFile, mkdtemp, open, readFile, rm, stat } from 'node:fs/promises';
+import { createWriteStream, rmSync } from 'node:fs';
+import { copyFile, mkdtemp, open, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 // Must not start with '@': curl reads --write-out @file from a file. Fields
 // are separated by \x1f, which cannot occur in a URL or a header value.
-const MARK = '\n:zed-http:';
+const MARK = ':zed-http:';
 const SEP = '\x1f';
-const WRITE_OUT = `${MARK}${[
+const WRITE_OUT = `%{stderr}\n${MARK}${[
   '%{http_code}',
   '%{time_total}',
   '%{size_download}',
@@ -19,7 +24,8 @@ const WRITE_OUT = `${MARK}${[
   '%{url_effective}',
   '%{content_type}',
   '%{http_version}',
-].join(SEP)}`;
+].join(SEP)}${SEP}\n`;
+const TEMP_PREFIX = 'zed-http-';
 
 /**
  * @param {object} o
@@ -29,6 +35,7 @@ const WRITE_OUT = `${MARK}${[
  * @param {number} o.timeoutSeconds  zed-http's default --max-time
  * @param {number|null} [o.maxTime]  the command's own -m, if any
  * @param {number} o.readLimit       read at most this many body bytes into memory
+ * @param {string|null} [o.maxFilesize]  cap in bytes, after decompression
  * @returns {Promise<object>} call `dispose()` when done with `saveBodyTo`
  */
 export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = null, readLimit, maxFilesize = null }) {
@@ -36,9 +43,11 @@ export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = nul
     // Newer curl reads `--url @file` as a list of URLs from a file.
     if (args[k] === '--url' && args[k + 1].startsWith('@')) throw new Error(`refusing URL ${args[k + 1]}`);
   }
-  const dir = await mkdtemp(join(tmpdir(), 'zed-http-'));
+  await removeStaleTempDirs();
+  const dir = await mkdtemp(join(tmpdir(), TEMP_PREFIX));
   const headerFile = join(dir, 'headers');
   const bodyFile = join(dir, 'body');
+  const cap = Number(maxFilesize) || Infinity;
   const fullArgs = [
     '-q', // must come first: ignore ~/.curlrc so output options stay ours
     ...args,
@@ -48,11 +57,11 @@ export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = nul
     // Not --silent: that also hides curl's warnings, which we want to show.
     '--no-progress-meter', '--show-error',
     '--dump-header', headerFile,
-    '--output', bodyFile,
+    '--output', '-',
     '--write-out', WRITE_OUT,
     ...(maxTime ? [] : ['--max-time', String(timeoutSeconds)]),
-    // A hostile server could otherwise fill the disk for the whole timeout.
-    ...(maxFilesize ? ['--max-filesize', maxFilesize] : []),
+    // Stops early when the server announces a size over the cap.
+    ...(Number.isFinite(cap) ? ['--max-filesize', String(cap)] : []),
   ];
   const dispose = () => rm(dir, { recursive: true, force: true });
   try {
@@ -60,43 +69,45 @@ export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = nul
     // Backstop only; curl's --max-time normally ends the transfer first.
     // setTimeout fires at once for delays over 2^31-1 ms; cap it (~24 days).
     const killAfterMs = Math.min(((maxTime ?? timeoutSeconds) + 15) * 1000, 2 ** 31 - 1);
-    // curl's --max-filesize counts bytes on the wire; a compressed response
-    // can decode to far more. Watch what actually lands on disk.
-    const cap = Number(maxFilesize) || Infinity;
-    const { code, signal, stdout, stderr, spawnError, sizeExceeded } = await spawnCollect(
-      curl,
-      fullArgs,
-      stdin,
-      killAfterMs,
-      () => rmSync(dir, { recursive: true, force: true }),
-      { file: bodyFile, maxBytes: cap },
+    const run = await spawnCollect(curl, fullArgs, stdin, killAfterMs, bodyFile, cap, () =>
+      rmSync(dir, { recursive: true, force: true }),
     );
     const wallMs = Number(process.hrtime.bigint() - started) / 1e6;
     const headersText = await readFile(headerFile, 'utf8').catch(() => '');
     const bodySize = await stat(bodyFile).then((s) => s.size, () => 0);
     const body = await readPrefix(bodyFile, Math.min(bodySize, readLimit));
+    const { meta, rest } = splitWriteOut(run.stderr);
     return {
-      exitCode: code,
-      signal,
-      spawnError,
-      stderr: stderr.trim(),
-      meta: parseWriteOut(stdout),
+      exitCode: run.code,
+      signal: run.signal,
+      spawnError: run.spawnError,
+      stderr: rest.trim(),
+      meta,
       headersText,
       body,
-      bodySize: Math.min(bodySize, cap),
-      // Also when curl finished before the next poll.
-      sizeExceeded: sizeExceeded || bodySize > cap,
+      bodySize,
+      // 63: curl's own --max-filesize (announced size over the cap).
+      sizeExceeded: run.sizeExceeded || run.code === 63,
       wallMs,
-      // Never copies more than the cap.
-      saveBodyTo: (dest) =>
-        Number.isFinite(cap)
-          ? pipeline(createReadStream(bodyFile, { end: Math.max(0, cap - 1) }), createWriteStream(dest))
-          : copyFile(bodyFile, dest),
+      saveBodyTo: (dest) => copyFile(bodyFile, dest),
       dispose,
     };
   } catch (error) {
     await dispose();
     throw error;
+  }
+}
+
+/** Temp dirs of earlier runs that were killed before cleaning up. */
+async function removeStaleTempDirs() {
+  const base = tmpdir();
+  const hourAgo = Date.now() - 60 * 60 * 1000;
+  const names = await readdir(base).catch(() => []);
+  for (const name of names) {
+    if (!name.startsWith(TEMP_PREFIX)) continue;
+    const path = join(base, name);
+    const info = await stat(path).catch(() => null);
+    if (info?.isDirectory() && info.mtimeMs < hourAgo) await rm(path, { recursive: true, force: true }).catch(() => {});
   }
 }
 
@@ -112,72 +123,73 @@ async function readPrefix(file, length) {
   }
 }
 
-function spawnCollect(command, args, stdin, killAfterMs, onAbort, watch) {
+function spawnCollect(command, args, stdin, killAfterMs, bodyFile, cap, onAbort) {
   return new Promise((resolve) => {
     let child;
     try {
       // detached: a new session without a controlling terminal, so curl can
       // never stop to prompt for a password on /dev/tty (the task terminal
-      // is hidden; the prompt would hang invisibly).
+      // is hidden; the prompt would hang invisibly). If zed-http dies, curl
+      // gets a broken pipe on its next write and stops.
       child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], shell: false, detached: true, windowsHide: true });
     } catch (error) {
-      resolve({ code: null, signal: null, stdout: '', stderr: '', spawnError: error });
+      resolve({ code: null, signal: null, stderr: '', spawnError: error });
       return;
     }
-    const out = [];
-    const err = [];
-    let spawnError;
-    child.stdout.on('data', (d) => out.push(d));
-    child.stderr.on('data', (d) => err.push(d));
-    child.on('error', (error) => {
-      spawnError = error;
-    });
-    const timer = setTimeout(() => child.kill('SIGKILL'), killAfterMs);
-    let sizeExceeded = false;
-    const poll =
-      watch && Number.isFinite(watch.maxBytes)
-        ? setInterval(() => {
-            let size = 0;
-            try {
-              size = statSync(watch.file).size;
-            } catch {
-              return; // not created yet
-            }
-            if (size > watch.maxBytes) {
-              sizeExceeded = true;
-              try {
-                process.kill(-child.pid, 'SIGKILL');
-              } catch {
-                child.kill('SIGKILL');
-              }
-            }
-          }, 100)
-        : null;
-    // If zed-http itself is stopped (the task is cancelled), take curl down
-    // too; it runs in its own process group because of `detached`.
-    const onSignal = (sig) => {
+    const killCurl = () => {
       try {
         process.kill(-child.pid, 'SIGKILL');
       } catch {
-        // already gone
+        child.kill('SIGKILL');
       }
+    };
+    const err = [];
+    let errBytes = 0;
+    let spawnError;
+    let written = 0;
+    let sizeExceeded = false;
+    const sink = createWriteStream(bodyFile, { mode: 0o600 });
+    const sinkDone = new Promise((done) => sink.on('close', done));
+    child.stdout.on('data', (chunk) => {
+      if (sizeExceeded) return;
+      const room = cap - written;
+      if (chunk.length > room) {
+        sizeExceeded = true;
+        chunk = chunk.subarray(0, Math.max(0, room));
+        killCurl();
+      }
+      written += chunk.length;
+      if (chunk.length && !sink.write(chunk)) {
+        child.stdout.pause();
+        sink.once('drain', () => child.stdout.resume());
+      }
+    });
+    child.stdout.on('end', () => sink.end());
+    child.stderr.on('data', (d) => {
+      // curl's own messages are short; never hold more than 1 MB of them.
+      if (errBytes < 1024 * 1024) err.push(d);
+      errBytes += d.length;
+    });
+    child.on('error', (error) => {
+      spawnError = error;
+      sink.end();
+    });
+    const timer = setTimeout(killCurl, killAfterMs);
+    // If zed-http itself is stopped (the task is cancelled), take curl down
+    // too; it runs in its own process group because of `detached`.
+    const onSignal = (sig) => {
+      killCurl();
       onAbort?.();
       process.exit(128 + ({ SIGHUP: 1, SIGINT: 2, SIGTERM: 15 }[sig] ?? 0));
     };
     const signals = ['SIGTERM', 'SIGINT', 'SIGHUP'];
     for (const sig of signals) process.on(sig, onSignal);
-    child.on('close', (code, signal) => {
+    child.on('close', async (code, signal) => {
       for (const sig of signals) process.off(sig, onSignal);
       clearTimeout(timer);
-      if (poll) clearInterval(poll);
-      resolve({
-        sizeExceeded,
-        code,
-        signal,
-        stdout: Buffer.concat(out).toString('utf8'),
-        stderr: Buffer.concat(err).toString('utf8'),
-        spawnError,
-      });
+      sink.end();
+      await sinkDone;
+      resolve({ sizeExceeded, code, signal, stderr: Buffer.concat(err).toString('utf8'), spawnError });
     });
     child.stdin.on('error', () => {}); // curl may exit before reading its input
     if (stdin !== undefined) child.stdin.end(stdin);
@@ -185,17 +197,27 @@ function spawnCollect(command, args, stdin, killAfterMs, onAbort, watch) {
   });
 }
 
-function parseWriteOut(stdout) {
-  const at = stdout.lastIndexOf(MARK);
-  if (at < 0) return null;
-  const [code, time, size, redirects, url, contentType, httpVersion] = stdout.slice(at + MARK.length).split(SEP);
+/** Separate the --write-out record from curl's own messages on stderr. */
+function splitWriteOut(stderr) {
+  const at = stderr.lastIndexOf(`\n${MARK}`);
+  if (at < 0) return { meta: null, rest: stderr };
+  const start = at + 1 + MARK.length;
+  const fields = stderr.slice(start).split(SEP);
+  const [code, time, size, redirects, url, contentType, httpVersion] = fields;
+  // Everything after the record's final separator and newline is curl's.
+  const recordEnd = stderr.indexOf(`${SEP}\n`, start + fields.slice(0, 7).join(SEP).length);
+  const rest = stderr.slice(0, at) + (recordEnd >= 0 ? stderr.slice(recordEnd + 2) : '');
   return {
-    httpCode: Number(code) || 0,
-    timeMs: Math.round(Number(time) * 1000),
-    sizeDownload: Number(size) || 0,
-    redirects: Number(redirects) || 0,
-    urlEffective: url ?? '',
-    contentType: contentType ?? '',
-    httpVersion: httpVersion ?? '',
+    meta: {
+      httpCode: Number(code) || 0,
+      timeMs: Math.round(Number(time) * 1000),
+      sizeDownload: Number(size) || 0,
+      redirects: Number(redirects) || 0,
+      urlEffective: url ?? '',
+      contentType: contentType ?? '',
+      httpVersion: httpVersion ?? '',
+    },
+    rest,
   };
 }
+

@@ -294,6 +294,7 @@ export async function main(argv, env, io = {}) {
   const allowFileReads = flags.allowFileReads || env.ZED_HTTP_ALLOW_FILE_READS === '1';
   const configuredCap = parseSize(env.ZED_HTTP_MAX_FILESIZE ?? '');
   const maxFilesizeCap = configuredCap > 0 ? configuredCap : 1024 ** 3;
+  const effectiveCap = (request) => Math.min(request.maxFilesize ?? Infinity, maxFilesizeCap);
 
   let document;
   let exitCode = 0;
@@ -311,7 +312,7 @@ export async function main(argv, env, io = {}) {
       maxTime: request.maxTime,
       readLimit: maxDisplayBytes,
       // Plain bytes: older curl (macOS 13's 8.1) has no k/M/G suffixes.
-      maxFilesize: String(Math.min(request.maxFilesize ?? Infinity, maxFilesizeCap)),
+      maxFilesize: String(effectiveCap(request)),
     });
     try {
       if (result.spawnError) {
@@ -348,7 +349,10 @@ export async function main(argv, env, io = {}) {
         }
         if (result.sizeExceeded) {
           exitCode = 1;
-          notes.unshift(`download stopped at the ${formatBytes(maxFilesizeCap)} limit (ZED_HTTP_MAX_FILESIZE); the body is incomplete`);
+          const lowered = effectiveCap(request) < maxFilesizeCap;
+          notes.unshift(
+            `download stopped at the ${formatBytes(effectiveCap(request))} limit (${lowered ? '--max-filesize' : 'ZED_HTTP_MAX_FILESIZE'}); the body is incomplete`,
+          );
         } else if (result.exitCode !== 0) {
           notes.unshift(`curl exited with code ${result.exitCode}: ${result.stderr || 'no message'} (the response may be incomplete)`);
           if (result.exitCode !== 22) exitCode = 1; // 22 is --fail on an HTTP error status

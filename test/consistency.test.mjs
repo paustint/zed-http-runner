@@ -119,6 +119,10 @@ const PIECES = [
   'GET http://x/{{a}/b\n',
   'GET http://x/at{{\n',
   'GET http://x/{a}/b\n',
+  'GET {{host\n',
+  'GET {{a}/b HTTP/1.1\n',
+  'POST http://x/au\n\ncurl\\\nbody line 2\n',
+  'GET http://x/av\nAccept: */*\ncurl\\\nfoo\n',
   'GET http://x/ad\u00a0e\n',
 ];
 

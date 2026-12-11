@@ -15,13 +15,14 @@ const RE = {
   blank: /^[ \t]*$/,
   separator: /^[ \t]*###/,
   comment: /^[ \t]*(#|\/\/)/,
-  variable: /^[ \t]*@([A-Za-z_][A-Za-z0-9_.-]*)[ \t]*=(.*)$/,
+  // [^\r\n]*, not .*: `.` stops at U+2028/U+2029, the grammar does not.
+  variable: /^[ \t]*@([A-Za-z_][A-Za-z0-9_.-]*)[ \t]*=([^\r\n]*)$/,
   curl: /^[ \t]*curl([ \t]|\\\r?$)/,
   // A trailing `# …` / `// …` is a comment on the same line, as in the grammar.
   methodStart: new RegExp(`^[ \\t]*(${METHODS.join('|')})[ \\t]`),
   bareUrlStart: /^[ \t]*https?:\/\//,
   // The value is trimmed in code: a lazy `(.*?)[ \t]*$` is quadratic.
-  header: /^[ \t]*([A-Za-z0-9!$%&'*+.^_`|~-]+)[ \t]*:(.*)$/,
+  header: /^[ \t]*([A-Za-z0-9!$%&'*+.^_`|~-]+)[ \t]*:([^\r\n]*)$/,
   headerNameStart: /^[ \t]*[A-Za-z0-9!$%&'*+.^_`|~-]/,
   status: /^[ \t]*HTTP\/[0-9](\.[0-9])?[ \t]+[0-9]{3}/,
 };
@@ -278,17 +279,16 @@ export function scanRequestLine(line) {
     return { ok: false, method, url: '', version: undefined };
   }
   const urlStart = i;
+  // The URL runs to the first blank; a complete {{…}} may contain blanks.
+  // `nextClose` caches the next `}` so long runs of `{{` stay linear.
+  let nextClose = -2;
   while (i < line.length && !BLANK.test(line[i])) {
     if (line.startsWith('{{', i)) {
-      // A complete {{…}} is one piece; an unterminated `{{` ends the URL
-      // (the grammar then sees trailing text, so the line has no ▶).
-      // Either way `i` moves past every character searched: linear.
-      const close = line.indexOf('}', i + 2);
-      if (close >= 0 && line[close + 1] === '}') {
-        i = close + 2;
+      if (nextClose !== -1 && nextClose < i + 2) nextClose = line.indexOf('}', i + 2);
+      if (nextClose >= 0 && line[nextClose + 1] === '}') {
+        i = nextClose + 2;
         continue;
       }
-      break;
     }
     i++;
   }
@@ -344,6 +344,7 @@ export function requestAtRow(parsed, row) {
 // ------------------------------------------------------------------ variables
 
 const MAX_VALUE_LENGTH = 1024 * 1024;
+const MAX_TOTAL_SUBSTITUTED = 4 * 1024 * 1024;
 // Linear: the name is trimmed in code (a lazy `[ \t]*…*?[ \t]*` regex is
 // cubic on long runs of blanks).
 const VARIABLE_REF = /\{\{([^{}\r\n]*)\}\}/g;
@@ -390,6 +391,9 @@ export function makeSubstituter(variables, { now = () => new Date(), random = Ma
   // no single substitution may produce more than MAX_VALUE_LENGTH
   // characters, so chains like @v2 = {{v1}}{{v1}}… cannot blow up.
   const cache = new Map();
+  // One budget for the whole request (URL, every header, every curl word):
+  // per-call limits alone let 800 headers of 1 MB each through.
+  let totalBudget = MAX_TOTAL_SUBSTITUTED;
   const substitute = (text, depth = 0) => {
     let produced = 0;
     return text.replace(VARIABLE_REF, (whole, rawExpr) => {
@@ -407,7 +411,8 @@ export function makeSubstituter(variables, { now = () => new Date(), random = Ma
         cache.set(expr, value);
       }
       if (value !== undefined) produced += value.length;
-      if (value === undefined || produced > MAX_VALUE_LENGTH) {
+      if (value !== undefined && depth === 0) totalBudget -= value.length;
+      if (value === undefined || produced > MAX_VALUE_LENGTH || totalBudget < 0) {
         unresolved.add(expr);
         return whole;
       }

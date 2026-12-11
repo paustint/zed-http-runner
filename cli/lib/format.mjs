@@ -150,15 +150,17 @@ export async function renderResponse({ method, url, result, notes, now, maxDispl
   if (block?.dropped) lines.push(commentLine(`${block.dropped} malformed header line(s) not shown`));
 
   const contentType = meta?.contentType || headerValue(block?.headers ?? [], 'content-type') || '';
-  const truncated = size > maxDisplayBytes;
-  let text = decodeBody(truncated ? result.body.subarray(0, maxDisplayBytes) : result.body, contentType, truncated);
+  // Cut short for display, or by the download cap: either way the last
+  // character may be incomplete.
+  const truncated = size > maxDisplayBytes || Boolean(result.sizeExceeded);
+  let text = decodeBody(result.body.subarray(0, maxDisplayBytes), contentType, truncated);
   let bodyText;
   if (text === null) {
     const saved = await saveBody(extensionFor(contentType, false));
     const where = saved ? `saved to ${saved}` : 'not saved';
     bodyText = `[binary body: ${size.toLocaleString('en-US')} bytes${contentType ? `, ${contentType}` : ''}; ${where}]`;
   } else {
-    if (truncated) {
+    if (size > maxDisplayBytes) {
       const saved = await saveBody(extensionFor(contentType, true));
       notes = [...notes, `body is ${formatBytes(size)}; showing the first ${formatBytes(maxDisplayBytes)}${saved ? `, full body saved to ${saved}` : ''}`];
     } else if (/json/i.test(mediaTypeOf(contentType)) || /^\s*[[{]/.test(text)) {

@@ -231,7 +231,7 @@ shell):
   `-F name=@file`, `-F 'x;headers=<file'`, `-T`, `-b file`, `-H @file`, client
   certificates and keys (`-E`, `--key`), CA files (`--cacert`), and `-z file`.
   Downloads stop at 1 GB (`ZED_HTTP_MAX_FILESIZE`), measured on the decoded
-  body (zed-http watches the file and stops curl), and a pasted
+  body (curl writes it to zed-http, which counts it and stops curl), and a pasted
   `--max-filesize` can only lower that. A pasted `-m` is capped at one hour.
   URLs starting with `@` are refused, because newer curl reads `--url @file`
   from a file.
@@ -354,8 +354,10 @@ shell):
   --file … --line …`). The same limit applies to a single URL, header or curl
   argument (refused with a clear message); plain-request bodies go to curl on
   stdin and have no such limit.
-- `{{variables}}` resolve at most about 1 MB per substitution (protection
-  against variables that expand each other exponentially).
+- `{{variables}}` resolve at most about 1 MB per value and 4 MB per request
+  (protection against variables that expand each other exponentially).
+- A body that starts with `< ./file` (REST Client's file include) gets a ▶,
+  but sending it is refused with an explanation (files are not read).
 - `$'…'` strings that decode to bytes which are not valid UTF-8 (`$'\xff'`)
   are refused, because they cannot be passed through as an argument.
 
@@ -487,6 +489,21 @@ in `test/`). The main ones:
   - one curl command split into two ▶ by a mid-word `\⏎`;
   - an unterminated `{{` in a URL;
   - pasted `-m` above an hour (now lowered to 3600 s).
+- **pass 6:**
+  - the lowered `-m` was not what curl received;
+  - the capped body could still show bytes past the cap, and could be
+    misread as binary;
+  - the note named the wrong limit;
+  - variable expansion was budgeted per argument, so 800 `-H {{b}}` reached
+    gigabytes; now 4 MB per request;
+  - if zed-http was killed outright, curl ran on unwatched. The body now
+    streams through zed-http (curl `--output -`), which counts every
+    decoded byte and stops curl exactly at the cap; a killed zed-http means
+    a broken pipe for curl; stale temp dirs are cleaned on the next run;
+  - text glued to a URL (`{{a}/b`, `{{host`) is URL text: trailing text
+    needs blanks before it;
+  - `curl\⏎` inside a body;
+  - U+2028 in header values.
 
 ## Layout
 
