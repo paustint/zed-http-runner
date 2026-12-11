@@ -61,7 +61,7 @@ const TABLE = [
   [['cert'], 'E', true, 'pass'],
   // connection routing
   [['proxy'], 'x', true, 'pass'],
-  [['preproxy', 'noproxy', 'socks4', 'socks4a', 'socks5', 'socks5-hostname', 'socks5-gssapi-service', 'proxy-service-name', 'resolve', 'connect-to', 'interface', 'local-port', 'dns-servers', 'dns-interface', 'dns-ipv4-addr', 'dns-ipv6-addr', 'doh-url', 'unix-socket', 'abstract-unix-socket', 'limit-rate', 'max-filesize', 'haproxy-clientip', 'ip-tos', 'vlan-priority'], '', true, 'pass'],
+  [['preproxy', 'noproxy', 'socks4', 'socks4a', 'socks5', 'socks5-hostname', 'socks5-gssapi-service', 'proxy-service-name', 'resolve', 'connect-to', 'interface', 'local-port', 'dns-servers', 'dns-interface', 'dns-ipv4-addr', 'dns-ipv6-addr', 'doh-url', 'limit-rate', 'max-filesize', 'haproxy-clientip', 'ip-tos', 'vlan-priority'], '', true, 'pass'],
   [['proxy-basic', 'proxy-digest', 'proxy-ntlm', 'proxy-negotiate', 'proxy-anyauth'], '', false, 'pass'],
   [['range'], 'r', true, 'pass'],
   [['time-cond'], 'z', true, 'pass'],
@@ -85,6 +85,7 @@ const TABLE = [
   [['continue-at'], 'C', true, 'output'],
   [['proto', 'proto-redir', 'proto-default'], '', true, 'proto'],
   // refused
+  [['unix-socket', 'abstract-unix-socket'], '', true, 'reject:talks to a local socket (e.g. the Docker daemon)'],
   [['config'], 'K', true, 'reject:reads options from a file'],
   [['cookie-jar'], 'c', true, 'reject:writes a file'],
   [['libcurl', 'trace', 'trace-ascii', 'stderr', 'etag-save', 'hsts', 'alt-svc', 'ssl-sessions'], '', true, 'reject:writes a file'],
@@ -261,6 +262,8 @@ export function parseCurlArgs(words, options = {}) {
   }
 
   if (urls.length === 0) errors.push('the curl command has no URL');
+  // Newer curl reads `--url @file` as a list of URLs from a file.
+  for (const u of urls) if (u.startsWith('@')) errors.push(`URL ${JSON.stringify(truncate(u, 40))} starts with "@"; curl may read it as a file name`);
   if (urls.length > 1) {
     errors.push(`the curl command has ${urls.length} URLs (${urls.map((u) => truncate(u, 30)).join(', ')}); zed-http sends one request at a time`);
   }

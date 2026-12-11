@@ -136,6 +136,9 @@ describe('curl option checks', () => {
       ['-n', 'http://x'],
       ['--frobnicate', 'http://x'],
       ['-%', 'http://x'],
+      ['--unix-socket', '/var/run/docker.sock', 'http://x/containers/json'],
+      ['--url', '@urls.txt'],
+      ['@urls.txt'],
     ]) {
       assert.ok(parseCurlArgs(args).errors.length > 0, args.join(' '));
     }

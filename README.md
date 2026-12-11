@@ -203,7 +203,8 @@ shell):
   ([`cli/lib/curl.mjs`](cli/lib/curl.mjs)). Output options (`-o`, `-O`, `-D`,
   `-w`, `-i`, `-v`, ...) are dropped with a note, because the response is shown
   in the editor. Options that write files (`-c`, `--libcurl`, `--trace`, ...),
-  read a config (`-K`), read `~/.netrc`, use `--variable`, or add more
+  read a config (`-K`), read `~/.netrc`, use `--variable`, talk to a local
+  socket (`--unix-socket`, which could reach the Docker daemon), or add more
   transfers (`--next`, `-Z`) are refused. Unknown options are refused rather
   than guessed at. Reading local files into the request is refused unless
   `ZED_HTTP_ALLOW_FILE_READS=1`.
