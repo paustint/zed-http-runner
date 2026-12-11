@@ -72,11 +72,11 @@ git --git-dir "$checkout/.git" fetch -q --depth 1 origin "$rev"
 
 src="$checkout/${grammar_path:+$grammar_path/}src"
 scanner=()
-[[ -f "$src/scanner.c" ]] && scanner=("$src/scanner.c")
+if [[ -f "$src/scanner.c" ]]; then scanner=("$src/scanner.c"); fi
 "$clang" -fPIC -shared -Os \
   "-Wl,--export=tree_sitter_$grammar_name" \
   -Wl,--max-memory=4294967296 \
   -o "$out_dir/$grammar_name.wasm" \
-  -I "$src" "$src/parser.c" "${scanner[@]}"
+  -I "$src" "$src/parser.c" ${scanner[@]+"${scanner[@]}"}
 
 echo "$out_dir/$grammar_name.wasm"

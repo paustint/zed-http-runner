@@ -12,8 +12,10 @@ cd "$repo"
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
 # User-space tool locations used on the development machine.
-[[ -f "$HOME/.cargo/env" ]] && source "$HOME/.cargo/env"
-for d in "$HOME"/.cache/zed-http-runner/cmake-*/bin; do [[ -d "$d" ]] && PATH="$d:$PATH"; done
+if [[ -f "$HOME/.cargo/env" ]]; then source "$HOME/.cargo/env"; fi
+for d in "$HOME"/.cache/zed-http-runner/cmake-*/bin; do
+  if [[ -d "$d" ]]; then PATH="$d:$PATH"; fi
+done
 export PATH
 
 step "npm install (tree-sitter-cli)"
