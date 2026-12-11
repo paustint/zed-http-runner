@@ -584,6 +584,11 @@ in `test/`). The main ones:
     verified images and JSON now end in `.txt`, which wins over content
     detection whatever patterns installed extensions add;
   - the `[binary body: …]` line carried the raw Content-Type (ESC/BEL).
+- **pass 11** (Gemini):
+  - thousands of zero-width ISO-2022 escapes could push a marker past the
+    4 KB check windows; 7-bit bodies containing ESC are no longer saved;
+  - only PNG, JPEG, GIF and WebP count as images (Zed's viewer), each
+    checked against its own signature.
 
 ## Layout
 

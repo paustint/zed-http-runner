@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { parseCurlArgs, parseSize } from './curl.mjs';
 import { firstRequest, makeSubstituter, parseDocument, requestAtRow } from './document.mjs';
 import { openInEditor, resolveEditor, which } from './editor.mjs';
-import { bytesHaveModelineMarker, looksLikeImage, finalHeaderBlock, formatBytes, renderFailure, renderResponse } from './format.mjs';
+import { bytesHaveModelineMarker, isViewableImage, finalHeaderBlock, formatBytes, renderFailure, renderResponse } from './format.mjs';
 import { runCurl } from './run.mjs';
 import { scanCommand } from './shell.mjs';
 
@@ -381,15 +381,15 @@ export async function main(argv, env, io = {}) {
           // --print writes nothing to disk.
           saveBody: async (ext) => {
           if (flags.print) return null;
+          const image = isViewableImage(ext, result.bodyHead);
           // Only verified images and JSON keep their own extension. Anything
           // else ends in .txt: an extension match wins over Zed's first-line
           // language detection (`// go run` → Go, with ▶ buttons, …), and
           // extensions can add more such patterns than any list here.
-          const keepsExtension = ext === 'json' || ext === 'txt' || (/^(png|jpg|gif|webp|avif|ico)$/.test(ext) && looksLikeImage(result.bodyHead));
+          const keepsExtension = ext === 'json' || ext === 'txt' || image;
           const path = join(responseDir, keepsExtension ? `response-body.${ext}` : `response-body.${ext}.txt`);
           // A saved body is byte-exact, so an editor directive in it would
           // pick its language in Zed (modelines, #!): don't save those.
-          const image = /^(png|jpg|gif|webp|avif|ico)$/.test(ext) && looksLikeImage(result.bodyHead);
           if (!image && (bytesHaveModelineMarker(result.bodyHead) || bytesHaveModelineMarker(result.bodyTail))) {
             notes.push('the body was not saved: it contains an editor modeline or #! line, which would choose its language in Zed');
             return null;

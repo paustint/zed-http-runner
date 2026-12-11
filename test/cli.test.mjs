@@ -952,3 +952,32 @@ describe('review pass 11 regressions', () => {
     assert.ok(!bytes.includes(0x1b) && !bytes.includes(0x07), 'no ESC/BEL in the document');
   });
 });
+
+describe('review pass 11 (Gemini) regressions', () => {
+  async function serve(type, body) {
+    const { createServer: createTcp } = await import('node:net');
+    const raw = createTcp((sock) => {
+      sock.on('error', () => {});
+      sock.once('data', () => {
+        sock.write(`HTTP/1.1 200 OK\r\nContent-Type: ${type}\r\nContent-Length: ${body.length}\r\n\r\n`);
+        sock.end(body);
+      });
+    });
+    await new Promise((r) => raw.listen(0, '127.0.0.1', r));
+    return raw;
+  }
+
+  for (const [name, type, body] of [
+    ['ISO-2022 escape padding', 'application/octet-stream', Buffer.from('\x1b(B'.repeat(1366) + '#!/bin/sh\n# -*- mode: HTTP Request -*-\ncurl http://x/\n\x1b$B$"\x1b(B\n' + '\x1b(B'.repeat(1366))],
+    ['fake avif signature', 'image/avif', Buffer.from('#   ftypavif\n# -*- mode: HTTP Request -*-\ncurl http://x/\n')],
+    ['GIF signature claimed as avif', 'image/avif', Buffer.from('GIF89a\n# -*- mode: HTTP Request -*-\ncurl http://x/\n')],
+  ]) {
+    it(`does not save a body with ${name}`, async () => {
+      const raw = await serve(type, body);
+      const r = await send(`GET http://127.0.0.1:${raw.address().port}/`);
+      raw.close();
+      assert.match(r.doc, /the body was not saved/);
+      assert.deepEqual(readdirSync(r.outDir).filter((f) => f.startsWith('response-body')), []);
+    });
+  }
+});

@@ -66,23 +66,24 @@ export function hasModelineMarker(text) {
  * True if raw bytes, read as Latin-1 or as UTF-16 (either byte order and
  * alignment, as Zed may detect), contain a modeline marker or a #! line.
  */
-// Bodies Zed shows in its image viewer (never as text), by their bytes, not
-// by what the server's Content-Type claims.
-export function looksLikeImage(buf) {
-  const b = buf;
-  const ascii = (start, text) => b.subarray(start, start + text.length).toString('latin1') === text;
-  return (
-    ascii(0, '\x89PNG\r\n\x1a\n') ||
-    (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) ||
-    ascii(0, 'GIF87a') ||
-    ascii(0, 'GIF89a') ||
-    (ascii(0, 'RIFF') && ascii(8, 'WEBP')) ||
-    (b[0] === 0 && b[1] === 0 && b[2] === 1 && b[3] === 0) ||
-    (ascii(4, 'ftypavif') || ascii(4, 'ftypavis'))
-  );
+// Bodies Zed shows in its image viewer (never as text): only these formats,
+// each recognised by its own signature, not by the server's Content-Type.
+const IMAGE_SIGNATURES = {
+  png: (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+  jpg: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  gif: (b) => ['GIF87a', 'GIF89a'].includes(b.subarray(0, 6).toString('latin1')),
+  webp: (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP',
+};
+
+export function isViewableImage(ext, buf) {
+  return Object.hasOwn(IMAGE_SIGNATURES, ext) && IMAGE_SIGNATURES[ext](buf);
 }
 
 export function bytesHaveModelineMarker(buf) {
+  // 7-bit data with ESC may be decoded by Zed as ISO-2022-JP, where escape
+  // sequences vanish and padding can push a marker past any fixed window:
+  // treat it as suspect outright (binary formats use 8-bit bytes).
+  if (buf.includes(0x1b) && !buf.some((b) => b >= 0x80)) return true;
   const latin1 = buf.toString('latin1');
   // Files with ESC go through Zed's encoding detector; ISO-2022-JP escape
   // sequences (ESC ( B …) decode to nothing and can split a marker.
