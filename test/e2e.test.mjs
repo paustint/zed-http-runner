@@ -18,6 +18,7 @@ import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { TASK as GLOBAL_TASK } from '../scripts/install-global-task.mjs';
 import { start } from './support/server.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -117,6 +118,18 @@ async function runTask(task, vars) {
 describe('the gutter task, end to end', () => {
   const tasks = JSON.parse(readFileSync(join(LANG, 'tasks.json'), 'utf8'));
   const task = tasks.find((t) => t.tags?.includes('http-request'));
+
+  it('tasks.json only uses fields and values that Zed TaskTemplate accepts', () => {
+    // crates/task/src/task_template.rs (Dec 2026)
+    const fields = new Set(['label', 'command', 'args', 'env', 'cwd', 'use_new_terminal', 'allow_concurrent_runs',
+      'reveal', 'reveal_target', 'hide', 'tags', 'shell', 'show_summary', 'show_command', 'save', 'hooks']);
+    const enums = { reveal: ['always', 'no_focus', 'never'], hide: ['never', 'always', 'on_success'], save: ['all', 'current', 'none'] };
+    for (const t of [...tasks, GLOBAL_TASK]) {
+      for (const key of Object.keys(t)) assert.ok(fields.has(key), `unknown task field ${key}`);
+      for (const [key, values] of Object.entries(enums)) if (key in t) assert.ok(values.includes(t[key]), `${key}: ${t[key]}`);
+      assert.ok(t.label.trim() && t.command.trim());
+    }
+  });
 
   it('the extension task is tagged for the runnables', () => {
     assert.ok(task, 'tasks.json has a task tagged http-request');
