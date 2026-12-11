@@ -34,14 +34,19 @@ export function scanCommand(src, start = 0, options = {}) {
   const errors = [];
   let word = null; // null: between words
   let i = start;
-  const fail = (message, at = i) => errors.push(new ShellError(message, at));
+  // Only the first few problems are kept (and allocated); the rest are counted.
+  let extra = 0;
+  const fail = (message, at = i) => {
+    if (errors.length < MAX_ERRORS) errors.push(new ShellError(message, at));
+    else extra++;
+  };
   const begin = () => {
     if (word === null) word = '';
   };
   const finish = () => {
     if (word !== null) {
       // Quoted or escaped NULs cannot be passed to curl as an argument.
-      if (word.includes('\0')) errors.push(new ShellError('NUL character in an argument', i));
+      if (word.includes('\0')) fail('NUL character in an argument');
       words.push(word);
       word = null;
     }
@@ -178,12 +183,7 @@ export function scanCommand(src, start = 0, options = {}) {
     }
   }
   finish();
-  // A hostile paste can hold thousands of errors; a few are enough.
-  if (errors.length > MAX_ERRORS) {
-    const extra = errors.length - MAX_ERRORS;
-    errors.length = MAX_ERRORS;
-    errors.push(new ShellError(`…and ${extra} more problems`, i));
-  }
+  if (extra) errors.push(new ShellError(`…and ${extra} more problems`, i));
   return { words, end: i, errors };
 }
 

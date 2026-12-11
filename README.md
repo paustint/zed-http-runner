@@ -191,7 +191,7 @@ Put these in your shell profile. Zed tasks run in a login shell.
 | `ZED_HTTP_RESPONSE_DIR` | `~/Library/Caches/zed-http` (macOS), `$XDG_CACHE_HOME/zed-http` | Where `response.http-response` and saved bodies go |
 | `ZED_HTTP_TIMEOUT` | `120` | Seconds before a request is abandoned (a curl `-m` wins) |
 | `ZED_HTTP_MAX_DISPLAY_BYTES` | `2097152` | Body bytes shown in the tab |
-| `ZED_HTTP_MAX_FILESIZE` | `1G` | Largest download (curl `--max-filesize`), unless the curl command sets its own |
+| `ZED_HTTP_MAX_FILESIZE` | `1G` | Largest download (`500M`, `1G`, plain bytes, …); a curl command's `--max-filesize` can only lower it |
 | `ZED_HTTP_ALLOW_FILE_READS` | unset | `1` lets curl read local files (`-d @file`, `-F f=@file`, `-T`, `-b file`, `-H @file`) |
 | `ZED_HTTP_CURL` | `curl` | curl executable |
 
@@ -230,8 +230,8 @@ shell):
   local file is refused unless `ZED_HTTP_ALLOW_FILE_READS=1`: `-d @file`,
   `-F name=@file`, `-F 'x;headers=<file'`, `-T`, `-b file`, `-H @file`, client
   certificates and keys (`-E`, `--key`), CA files (`--cacert`), and `-z file`.
-  Downloads stop at 1 GB (`ZED_HTTP_MAX_FILESIZE`) unless the command sets
-  `--max-filesize`.
+  Downloads stop at 1 GB (`ZED_HTTP_MAX_FILESIZE`); a pasted
+  `--max-filesize` can only lower that.
   URLs starting with `@` are refused, because newer curl reads `--url @file`
   from a file.
 - curl runs with `-q` (ignore `~/.curlrc`), `--globoff`,
@@ -365,7 +365,7 @@ npm, git, curl, a C compiler, Rust, and cmake; it downloads wasi-sdk 34.
 
 1. `tree-sitter generate --abi 14` reproduces the committed `grammar/src`
    exactly.
-2. `tree-sitter test`: 42 corpus cases (Chrome and Firefox curl output,
+2. `tree-sitter test`: 44 corpus cases (Chrome and Firefox curl output,
    `$'…'`, continuations, operators, plain requests and bodies, separators,
    variables, CRLF, missing final newline, response documents). None
    contains an ERROR node.
@@ -469,8 +469,16 @@ in `test/`). The main ones:
   - saved bodies named `.js`/`.html`;
   - the global-task upgrade could touch a copied "HTTP: send request" task;
   - `XDG_CONFIG_HOME` on macOS;
-  - no download size cap (now `--max-filesize 1G` unless the command sets
-    one).
+  - no download size cap (now 1 GB, which a pasted `--max-filesize` can
+    only lower).
+- **pass 5:**
+  - a pasted `--max-filesize 0` lifted the cap;
+  - the `1G` suffix that older curl (macOS 13) rejects; plain bytes now;
+  - `{{p}}HTTP/2/x` split by token precedence;
+  - `curl\⏎url` with no indent (one word to a shell);
+  - `HTTP/1.1#note`;
+  - error objects allocated before the cap;
+  - saved-file extensions chosen from Content-Type parameters.
 
 ## Layout
 

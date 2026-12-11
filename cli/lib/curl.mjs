@@ -170,7 +170,7 @@ export function parseCurlArgs(words, options = {}) {
   let hasForm = false;
   let hasUpload = false;
   let maxTime = null;
-  let hasMaxFilesize = false;
+  let maxFilesize = null;
   let followsRedirects = false;
 
   const handle = (spec, shown, value) => {
@@ -216,9 +216,17 @@ export function parseCurlArgs(words, options = {}) {
           return;
         }
         break;
-      case 'maxfilesize':
-        hasMaxFilesize = true;
-        break;
+      case 'maxfilesize': {
+        // The paste may only lower zed-http's cap (curl reads 0 as "no limit");
+        // the value is passed on as plain bytes by zed-http itself.
+        const bytes = parseSize(value);
+        if (!(bytes > 0)) {
+          warnings.push(`ignored ${shown} ${truncate(value ?? '', 20)}: not a positive size`);
+        } else {
+          maxFilesize = bytes;
+        }
+        return;
+      }
       case 'location':
         followsRedirects = !spec.negated;
         break;
@@ -355,11 +363,19 @@ export function parseCurlArgs(words, options = {}) {
     warnings,
     errors,
     maxTime,
-    hasMaxFilesize,
+    maxFilesize,
     // With --head curl writes the headers into the body output: no body.
     nobody,
     followsRedirects,
   };
+}
+
+/** "500", "10k", "1.5M", "1G" → bytes (NaN if not a size). */
+export function parseSize(value) {
+  const m = /^(\d+(?:\.\d+)?)([kmg]?)b?$/i.exec(String(value ?? '').trim());
+  if (!m) return NaN;
+  const unit = { '': 1, k: 1024, m: 1024 ** 2, g: 1024 ** 3 }[m[2].toLowerCase()];
+  return Math.floor(Number(m[1]) * unit);
 }
 
 function truncate(s, n) {

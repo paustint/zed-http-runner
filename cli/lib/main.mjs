@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'n
 import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
 
-import { parseCurlArgs } from './curl.mjs';
+import { parseCurlArgs, parseSize } from './curl.mjs';
 import { firstRequest, makeSubstituter, parseDocument, requestAtRow } from './document.mjs';
 import { openInEditor, resolveEditor, which } from './editor.mjs';
 import { finalHeaderBlock, renderFailure, renderResponse } from './format.mjs';
@@ -184,7 +184,7 @@ export function prepareRequest(block, variables, { allowFileReads = false, home 
       args: parsed.args,
       stdin: undefined,
       maxTime: parsed.maxTime,
-      hasMaxFilesize: parsed.hasMaxFilesize,
+      maxFilesize: parsed.maxFilesize,
       nobody: parsed.nobody,
       notes: [...parsed.warnings, ...notes],
     };
@@ -292,6 +292,8 @@ export async function main(argv, env, io = {}) {
   const maxDisplayBytes = Number(env.ZED_HTTP_MAX_DISPLAY_BYTES) > 0 ? Number(env.ZED_HTTP_MAX_DISPLAY_BYTES) : 2 * 1024 * 1024;
   const timeoutSeconds = Number(env.ZED_HTTP_TIMEOUT) > 0 ? Number(env.ZED_HTTP_TIMEOUT) : 120;
   const allowFileReads = flags.allowFileReads || env.ZED_HTTP_ALLOW_FILE_READS === '1';
+  const configuredCap = parseSize(env.ZED_HTTP_MAX_FILESIZE ?? '');
+  const maxFilesizeCap = configuredCap > 0 ? configuredCap : 1024 ** 3;
 
   let document;
   let exitCode = 0;
@@ -308,7 +310,8 @@ export async function main(argv, env, io = {}) {
       timeoutSeconds,
       maxTime: request.maxTime,
       readLimit: maxDisplayBytes,
-      maxFilesize: request.hasMaxFilesize ? null : env.ZED_HTTP_MAX_FILESIZE || '1G',
+      // Plain bytes: older curl (macOS 13's 8.1) has no k/M/G suffixes.
+      maxFilesize: String(Math.min(request.maxFilesize ?? Infinity, maxFilesizeCap)),
     });
     try {
       if (result.spawnError) {

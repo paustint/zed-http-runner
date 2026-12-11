@@ -121,7 +121,8 @@ export function decodeBody(body, contentType, truncated = false) {
 }
 
 export function extensionFor(contentType, isText) {
-  for (const [re, ext] of EXTENSIONS) if (re.test(contentType ?? '')) return ext;
+  const type = mediaTypeOf(contentType); // not parameters like name="x.json"
+  for (const [re, ext] of EXTENSIONS) if (re.test(type)) return ext;
   return isText ? 'txt' : 'bin';
 }
 

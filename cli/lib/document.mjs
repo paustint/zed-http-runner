@@ -31,7 +31,10 @@ const RE = {
  */
 function isCurlStart(lines, n) {
   if (!RE.curl.test(lines[n])) return false;
-  return !(n === lines.length - 1 && /^[ \t]*curl\\$/.test(lines[n]));
+  if (!/^[ \t]*curl\\$/.test(lines[n])) return true;
+  // `curl\⏎url` would be the single word "curlurl" to a shell: the next line
+  // must be indented (and exist), as in the grammar.
+  return n + 1 < lines.length && /^[ \t]/.test(lines[n + 1]);
 }
 
 /**
@@ -287,7 +290,7 @@ export function scanRequestLine(line) {
   const url = line.slice(urlStart, i);
   skip();
   let version;
-  const v = /^HTTP\/[0-9](\.[0-9])?(?=[ \t]|$)/.exec(line.slice(i));
+  const v = /^HTTP\/[0-9](\.[0-9])?(?=[ \t#]|\/\/|$)/.exec(line.slice(i));
   if (m && v && i > urlStart) {
     version = v[0];
     i += v[0].length;

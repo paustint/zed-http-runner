@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { parseCurlArgs } from '../cli/lib/curl.mjs';
+import { parseCurlArgs, parseSize } from '../cli/lib/curl.mjs';
 import { firstRequest, makeSubstituter, parseDocument, requestAtRow } from '../cli/lib/document.mjs';
 import { decodeBody, extensionFor, finalHeaderBlock, renderResponse } from '../cli/lib/format.mjs';
 import { prettyJson } from '../cli/lib/json.mjs';
@@ -77,6 +77,10 @@ describe('shell word splitting', () => {
     for (const src of ["curl $'a\\x00b'", "curl $'\\0'", "curl $'\\u0000'", "curl 'a\0b'", 'curl "a\0b"', 'curl a\\\0b']) {
       assert.match(errorsOf(src).join(), /NUL/, JSON.stringify(src));
     }
+    const started = Date.now();
+    const many = scanCommand('curl http://x ' + ';a'.repeat(200000));
+    assert.ok(Date.now() - started < 2000);
+    assert.equal(many.errors.length, 21);
     const long = 'x'.repeat(300000);
     assert.equal(words(`curl $'${long}'`)[1].length, 300000);
   });
@@ -261,6 +265,15 @@ describe('curl option checks', () => {
     }
   });
 
+  it('review pass 5: --max-filesize can only lower the cap, sizes in plain bytes', () => {
+    assert.equal(ok(['--max-filesize', '0', 'http://x']).maxFilesize, null);
+    assert.equal(ok(['--max-filesize', '10k', 'http://x']).maxFilesize, 10240);
+    assert.ok(!ok(['--max-filesize', '10k', 'http://x']).args.includes('--max-filesize'));
+    assert.equal(parseSize('1G'), 1024 ** 3);
+    assert.equal(parseSize('1.5M'), 1572864);
+    assert.ok(Number.isNaN(parseSize('-1')) && Number.isNaN(parseSize('1T')));
+  });
+
   it('accepts --no-<flag> for boolean options only', () => {
     ok(['--no-compressed', '--no-keepalive', 'http://x']);
     assert.ok(parseCurlArgs(['--no-header', 'x', 'http://x']).errors.length);
@@ -409,6 +422,14 @@ GET http://x/g
     assert.match(mp.notes.join(), /files are not read/);
   });
 
+  it('review pass 5: HTTP/1.1#note, curl\\ needs an indented next line', () => {
+    const v = parseDocument('GET http://h/ HTTP/1.1#note\nGET http://h/{{p}}HTTP/2/status\n').blocks;
+    assert.deepEqual(v.map((b) => [b.url, b.version, b.problems.length]), [['http://h/', 'HTTP/1.1', 0], ['http://h/{{p}}HTTP/2/status', undefined, 0]]);
+    const kinds = (t) => parseDocument(t).blocks.map((b) => b.kind).join(' ');
+    assert.equal(kinds('curl\\\nhttp://x/\n'), 'invalid request');
+    assert.equal(kinds('curl\\\n  http://x/\n'), 'curl');
+  });
+
   it('first request in a selection', () => {
     const sel = parseDocument('# hi\n\nGET http://x/1\n\n###\ncurl http://x/2\n');
     const { block, count } = firstRequest(sel);
@@ -482,6 +503,8 @@ describe('response formatting', () => {
       assert.ok(['txt', 'bin'].includes(extensionFor(type, true)), type);
     }
     assert.equal(extensionFor('application/json', true), 'json');
+    assert.equal(extensionFor('application/octet-stream; name="dump.json"', false), 'bin');
+    assert.equal(extensionFor('text/plain; filename=x.svg', true), 'txt');
     assert.equal(extensionFor('image/png', false), 'png');
   });
 

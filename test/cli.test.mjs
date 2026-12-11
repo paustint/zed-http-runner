@@ -620,6 +620,12 @@ describe('review pass 4 regressions', () => {
     assert.ok(Date.now() - started < 15000, `${Date.now() - started} ms`);
   });
 
+  it('a pasted --max-filesize 0 does not lift the cap', async () => {
+    const r = await send(`curl --max-filesize 0 ${base}/large?bytes=100000`, { env: { ZED_HTTP_MAX_FILESIZE: '1k' } });
+    assert.notEqual(r.code, 0);
+    assert.match(r.doc, /curl: \(63\)/);
+  });
+
   it('downloads are capped (ZED_HTTP_MAX_FILESIZE, default 1G)', async () => {
     const r = await send(`GET ${base}/large?bytes=100000`, { env: { ZED_HTTP_MAX_FILESIZE: '1000' } });
     assert.notEqual(r.code, 0);
