@@ -24,8 +24,8 @@ const STATUS_LINE = /^HTTP\/[0-9](\.[0-9])?[ \t]+[0-9]{3}([ \t]|$)/;
 // language has runnables (.js, .html, .py, …) or that is ours (.http).
 const EXTENSIONS = [
   [/json/i, 'json'], [/svg/i, 'svg'], [/xml/i, 'xml'], [/csv/i, 'csv'],
-  [/^text\//i, 'txt'], [/png/i, 'png'], [/jpe?g/i, 'jpg'],
-  [/gif/i, 'gif'], [/webp/i, 'webp'], [/avif/i, 'avif'], [/x-icon|vnd.microsoft.icon/i, 'ico'],
+  [/^text\//i, 'txt'], [/^image\/png$/i, 'png'], [/^image\/jpe?g$/i, 'jpg'],
+  [/^image\/gif$/i, 'gif'], [/^image\/webp$/i, 'webp'], [/^image\/avif$/i, 'avif'], [/^image\/(x-icon|vnd\.microsoft\.icon)$/i, 'ico'],
   [/pdf/i, 'pdf'], [/zip/i, 'zip'], [/gzip/i, 'gz'],
 ];
 
@@ -53,26 +53,45 @@ export function commentLine(text) {
 // the first and last lines of a file (5 by default, `modeline_lines`), and
 // they override the file's language. A server must not be able to choose
 // the response tab's language (and with it, runnable ▶ buttons).
-const MODELINE_MARKERS = /-\*-|(^|\s)(vi|vim|Vim|ex):|Local Variables:|^#!/;
-const MODELINE_SCAN_LINES = 50;
+// Matched anywhere, whatever comes before: Zed cuts its 1024-byte windows
+// mid-line, and Rust's \s includes characters JavaScript's does not (U+0085).
+// (Versioned forms like `vim600:` too, which Vim knows and Zed may learn.)
+const MODELINE_MARKERS = /-\*-|(vi|vim|ex)([<>=]{0,2}\d+)?:|Local Variables:|^(\u00ef\u00bb\u00bf|\ufeff)?#!/im;
 
 export function hasModelineMarker(text) {
-  return text.split(/\r?\n/).some((line) => MODELINE_MARKERS.test(line));
+  return MODELINE_MARKERS.test(text);
 }
 
-/** Break modeline markers with a zero-width space (display only). */
-export function neutralizeModelines(document) {
-  const lines = document.split('\n');
-  const fix = (line) =>
-    line
-      .replace(/-\*-/g, '-*\u200b-')
-      .replace(/(^|\s)(vi|vim|Vim|ex):/g, '$1$2\u200b:')
-      .replace(/Local Variables:/gi, (m) => `${m.slice(0, 5)}\u200b${m.slice(5)}`);
-  const n = lines.length;
-  for (let k = 0; k < n; k++) {
-    if (k < MODELINE_SCAN_LINES || k >= n - MODELINE_SCAN_LINES) lines[k] = fix(lines[k]);
+/**
+ * True if raw bytes, read as Latin-1 or as UTF-16 (either byte order and
+ * alignment, as Zed may detect), contain a modeline marker or a #! line.
+ */
+export function bytesHaveModelineMarker(buf) {
+  const views = [buf.toString('latin1')];
+  for (const enc of ['utf-16le', 'utf-16be']) {
+    for (const offset of [0, 1]) views.push(new TextDecoder(enc).decode(buf.subarray(offset)));
   }
-  return lines.join('\n');
+  return views.some(hasModelineMarker);
+}
+
+// Zed reads at most 1024 bytes at each end of a file for modelines
+// (MAX_MODELINE_BYTES in crates/project/src/lsp_store.rs); 16K characters
+// covers that in any encoding, and leaves the middle of a big body exact.
+const MODELINE_WINDOW = 16 * 1024;
+
+/** Break modeline markers with a zero-width space near both ends (display only). */
+export function neutralizeModelines(document) {
+  const fix = (text) =>
+    text
+      .replace(/-\*(?=-)/g, '-*\u200b')
+      .replace(/(vi|vim|ex)([<>=]{0,2}\d+)?:/gi, '$1$2\u200b:')
+      .replace(/Local Variables:/gi, (m) => `${m.slice(0, 5)}\u200b${m.slice(5)}`);
+  if (document.length <= 2 * MODELINE_WINDOW) return fix(document);
+  return (
+    fix(document.slice(0, MODELINE_WINDOW)) +
+    document.slice(MODELINE_WINDOW, -MODELINE_WINDOW) +
+    fix(document.slice(-MODELINE_WINDOW))
+  );
 }
 
 /** Control characters (other than tab) from a server shown as '?'. */

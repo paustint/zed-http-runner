@@ -240,9 +240,12 @@ shell):
   terminal, so it can never stop at an invisible password prompt
   (`-u user` without a password sends an empty one).
 - Editor modelines from a server (`-*- mode: … -*-`, `vim: …`) are defused
-  in the response tab (a zero-width space is inserted), and a body that
-  contains one, or starts with `#!`, is not saved to a file, so a server
-  cannot choose the language Zed uses for what it sent.
+  in the response tab: a zero-width space goes into every marker in the
+  first and last 16 KB (Zed reads 1 KB at each end). This is display only;
+  text copied from there may carry the invisible character. A body that
+  contains one near either end, or starts with `#!` (checked as Latin-1
+  and UTF-16), is not saved to a file. So a server cannot choose the
+  language Zed uses for what it sent.
 - Request files do not inject HTML either: it would bring JavaScript's test
   runnables into a file of pasted text.
 - The response file has its own language ("HTTP Response") with no runnables
@@ -542,6 +545,20 @@ in `test/`). The main ones:
     zero-width space in the document's first and last 50 lines, and saved
     bodies containing a modeline or `#!` line are not saved;
   - `2>&1#note` split one curl command in the grammar.
+- **pass 9** (both reviewers, with Zed's modeline parser compiled into a
+  harness): the pass-8 defence was bypassable:
+  - an overlapping `-*-*-`;
+  - Zed's 1024-byte window starting mid-line (so `vim:` needs no blank before it);
+  - U+0085 (whitespace to Rust, not to JavaScript);
+  - more lines than the 50 I scanned;
+  - UTF-16 or multibyte blanks in saved bodies;
+  - versioned `vim600:`;
+  - a BOM before `#!`.
+
+  Markers are now broken wherever they appear in the first and last 16 KB
+  (Zed reads 1 KB), and saved bodies are checked as Latin-1 and UTF-16. Also:
+  - image extensions are matched exactly;
+  - an unusable response directory is reported instead of crashing.
 
 ## Layout
 

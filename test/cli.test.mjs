@@ -810,3 +810,59 @@ describe('review pass 8 (Claude) regressions', () => {
     assert.ok(!existsSync(join(r.outDir, 'response-body.bin')));
   });
 });
+
+describe('review pass 9 regressions', () => {
+  it('an unusable response directory is reported, not a crash', async () => {
+    const r = await send(`GET ${base}/echo`, { env: { ZED_HTTP_RESPONSE_DIR: '/dev/null/sub' } });
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /could not write/);
+    assert.doesNotMatch(r.stderr, /internal error/);
+  });
+
+  async function rawServer(respond) {
+    const { createServer: createTcp } = await import('node:net');
+    const raw = createTcp((sock) => {
+      sock.on('error', () => {});
+      sock.once('data', () => respond(sock));
+    });
+    await new Promise((r) => raw.listen(0, '127.0.0.1', r));
+    return raw;
+  }
+  // Zed's rule (crates/language/src/modeline.rs), simplified to what matters:
+  // any surviving -*-…-*- or vi:/vim:/ex: marker in the first/last 1024 bytes.
+  const zedWindows = (doc) => {
+    const b = Buffer.from(doc);
+    return b.subarray(0, 1024).toString() + '\n' + b.subarray(Math.max(0, b.length - 1024)).toString();
+  };
+
+  for (const [name, reason, body] of [
+    ['overlapping -*-*-', '200 -*-*- mode: python; x: -*-*-', 'ok'],
+    ['marker at the 1024-byte cut', '200 OK', 'A'.repeat(3000) + 'vim:ft=python:' + 'B'.repeat(1009)],
+    ['U+0085 before vim:', '200 OK', 'hello\nx\u0085vim:ft=python\n'],
+  ]) {
+    it(`defuses ${name}`, async () => {
+      const raw = await rawServer((sock) =>
+        sock.end(`HTTP/1.1 ${reason}\r\nContent-Type: text/plain\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`),
+      );
+      const r = await send(`GET http://127.0.0.1:${raw.address().port}/`);
+      raw.close();
+      assert.equal(r.code, 0, r.doc);
+      assert.doesNotMatch(zedWindows(r.doc), /-\*-|(vi|vim|ex):/i);
+    });
+  }
+
+  it('does not save bodies hiding a modeline in UTF-16 or behind unusual blanks', async () => {
+    for (const body of [
+      Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('hello\n# vim: set ft=python:\n', 'utf16le'), Buffer.from([0])]),
+      Buffer.from('x'.repeat(3 * 1024 * 1024) + 'x　vim:ft=python'),
+    ]) {
+      const raw = await rawServer((sock) => {
+        sock.write(`HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: ${body.length}\r\n\r\n`);
+        sock.end(body);
+      });
+      const r = await send(`GET http://127.0.0.1:${raw.address().port}/`);
+      raw.close();
+      assert.match(r.doc, /the body was not saved/);
+    }
+  });
+});

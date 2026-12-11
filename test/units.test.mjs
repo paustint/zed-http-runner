@@ -538,6 +538,16 @@ describe('response formatting', () => {
     assert.equal(extensionFor('image/png', false), 'png');
   });
 
+  it('defuses and detects modeline markers in every form', async () => {
+    const { neutralizeModelines, bytesHaveModelineMarker } = await import('../cli/lib/format.mjs');
+    const out = neutralizeModelines('a -*-*- mode: python -*-*-\nvim600: ft=sh\nx vim>=700: ft=sh\nexvim:x\n# local variables:\n');
+    assert.doesNotMatch(out, /-\*-|(vi|vim|ex)([<>=]{0,2}\d+)?:|local variables:/i);
+    for (const text of ['\ufeff#!/usr/bin/env python3\n', '# local variables:\n# mode: python\n', 'x vim600: ft=sh']) {
+      assert.ok(bytesHaveModelineMarker(Buffer.from(text)), text);
+    }
+    assert.equal(extensionFor('application/x-png', true), 'txt');
+  });
+
   it('skips a proxy CONNECT response', () => {
     assert.equal(finalHeaderBlock('HTTP/1.1 200 Connection established\r\n\r\n'), null);
     assert.equal(

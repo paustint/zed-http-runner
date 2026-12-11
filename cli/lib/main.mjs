@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { parseCurlArgs, parseSize } from './curl.mjs';
 import { firstRequest, makeSubstituter, parseDocument, requestAtRow } from './document.mjs';
 import { openInEditor, resolveEditor, which } from './editor.mjs';
-import { finalHeaderBlock, formatBytes, hasModelineMarker, renderFailure, renderResponse } from './format.mjs';
+import { bytesHaveModelineMarker, finalHeaderBlock, formatBytes, renderFailure, renderResponse } from './format.mjs';
 import { runCurl } from './run.mjs';
 import { scanCommand } from './shell.mjs';
 
@@ -385,8 +385,7 @@ export async function main(argv, env, io = {}) {
           // A saved body is byte-exact, so an editor directive in it would
           // pick its language in Zed (modelines, #!): don't save those.
           const image = /^(png|jpg|gif|webp|avif|ico)$/.test(ext);
-          const ends = `${result.bodyHead.toString('latin1')}\n${result.bodyTail.toString('latin1')}`;
-          if (!image && hasModelineMarker(ends)) {
+          if (!image && (bytesHaveModelineMarker(result.bodyHead) || bytesHaveModelineMarker(result.bodyTail))) {
             notes.push('the body was not saved: it contains an editor modeline or #! line, which would choose its language in Zed');
             return null;
           }
@@ -434,13 +433,13 @@ export async function main(argv, env, io = {}) {
     return exitCode;
   }
 
-  mkdirSync(responseDir, { recursive: true, mode: 0o700 });
   try {
-    chmodSync(responseDir, 0o700);
-  } catch {
-    // not ours to change (e.g. a shared ZED_HTTP_RESPONSE_DIR); keep going
-  }
-  try {
+    mkdirSync(responseDir, { recursive: true, mode: 0o700 });
+    try {
+      chmodSync(responseDir, 0o700);
+    } catch {
+      // not ours to change (e.g. a shared ZED_HTTP_RESPONSE_DIR); keep going
+    }
     writeAtomic(responseFile, document);
   } catch (error) {
     stderr(`zed-http: could not write ${responseFile}: ${error.message}\n${summary}`);

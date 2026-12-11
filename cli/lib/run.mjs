@@ -92,7 +92,7 @@ export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = nul
     const bodySize = await stat(bodyFile).then((s) => s.size, () => 0);
     const body = await readPrefix(bodyFile, Math.min(bodySize, readLimit));
     // The start and end of the body, for the modeline check before saving.
-    const bodyHead = body.subarray(0, 4096);
+    const bodyHead = await readRange(bodyFile, 0, Math.min(bodySize, 4096));
     const bodyTail = bodySize > 4096 ? await readRange(bodyFile, bodySize - 4096, 4096) : body.subarray(Math.max(0, body.length - 4096));
     const { meta, rest } = splitWriteOut(run.stderr);
     return {
@@ -150,6 +150,7 @@ function isAlive(pid) {
 }
 
 async function readRange(file, position, length) {
+  if (length <= 0) return Buffer.alloc(0);
   const handle = await open(file, 'r');
   try {
     const buf = Buffer.alloc(length);
