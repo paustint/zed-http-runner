@@ -739,3 +739,37 @@ describe('review pass 7 regressions', () => {
     assert.match(r.doc, /could not create a temporary directory/);
   });
 });
+
+describe('review pass 8 regressions', () => {
+  it('headers over 8 MB are refused even when they arrive between checks', async () => {
+    // curl 8.3+ stops at a few hundred KB itself; this fake curl behaves like
+    // curl 8.1 (no limit) and finishes instantly, before any size check.
+    const dir = mkdtempSync(join(work, 'fakecurl-'));
+    const fake = join(dir, 'curl');
+    writeFileSync(
+      fake,
+      `#!/bin/sh
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--dump-header" ]; then shift; { printf 'HTTP/1.1 200 OK\\r\\n'; head -c 9500000 /dev/zero | tr '\\\\0' 'a' | fold -w 8000 | sed 's/^/X-Pad: /;s/$/\\r/'; printf '\\r\\n'; } > "$1"; fi
+  shift
+done
+printf ok
+`,
+    );
+    chmodSync(fake, 0o755);
+    const r = await send(`GET ${base}/echo`, { env: { ZED_HTTP_CURL: fake } });
+    assert.notEqual(r.code, 0);
+    assert.match(r.doc, /response headers went over 8 MB/);
+    assert.ok(r.doc.length < 100000, `document is ${r.doc.length} bytes`);
+  });
+
+  it('a body that cannot be saved still gives a response, with a note', async () => {
+    const { mkdirSync } = await import('node:fs');
+    const out = join(mkdtempSync(join(work, 'save-')), 'out');
+    mkdirSync(join(out, 'response-body.png'), { recursive: true }); // a directory in the way
+    const r = await send(`GET ${base}/png`, { env: { ZED_HTTP_RESPONSE_DIR: out } });
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.doc, /note: could not save the full body to .*response-body\.png/);
+    assert.deepEqual(readdirSync(out).filter((f) => f.endsWith('.tmp')), []);
+  });
+});

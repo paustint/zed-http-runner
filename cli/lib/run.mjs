@@ -85,7 +85,10 @@ export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = nul
     );
     if (run.sinkError) throw Object.assign(new Error(`could not write the response to ${dir}: ${run.sinkError.message}`), { code: 'ZED_HTTP_SINK' });
     const wallMs = Number(process.hrtime.bigint() - started) / 1e6;
-    const headersText = run.headersExceeded ? '' : await readFile(headerFile, 'utf8').catch(() => '');
+    // Also when curl finished between two checks.
+    const headerSize = await stat(headerFile).then((s) => s.size, () => 0);
+    const headersExceeded = run.headersExceeded || headerSize > MAX_HEADER_BYTES;
+    const headersText = headersExceeded ? '' : await readFile(headerFile, 'utf8').catch(() => '');
     const bodySize = await stat(bodyFile).then((s) => s.size, () => 0);
     const body = await readPrefix(bodyFile, Math.min(bodySize, readLimit));
     const { meta, rest } = splitWriteOut(run.stderr);
@@ -100,7 +103,7 @@ export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = nul
       bodySize,
       // 63: curl's own --max-filesize (announced size over the cap).
       sizeExceeded: run.sizeExceeded || run.code === 63,
-      headersExceeded: run.headersExceeded,
+      headersExceeded,
       wallMs,
       saveBodyTo: (dest) => copyFile(bodyFile, dest),
       dispose,
@@ -186,6 +189,8 @@ function spawnCollect(command, args, stdin, killAfterMs, bodyFile, cap, headerFi
     // Disk full, file too large, …: stop curl and report, never crash.
     sink.on('error', (error) => {
       sinkError = error;
+      // A paused stdout would never end (no 'drain' after an error): drop it.
+      child.stdout.destroy();
       killCurl();
     });
     let headersExceeded = false;

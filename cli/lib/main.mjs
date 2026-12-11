@@ -1,7 +1,7 @@
 // zed-http: send the HTTP request under the cursor and show the response.
 
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
 
@@ -226,8 +226,13 @@ export function prepareRequest(block, variables, { allowFileReads = false, home 
 
 function writeAtomic(path, content) {
   const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, content, { mode: 0o600 });
-  renameSync(tmp, path);
+  try {
+    writeFileSync(tmp, content, { mode: 0o600 });
+    renameSync(tmp, path);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
 }
 
 function nodeVersionProblem() {
@@ -375,15 +380,22 @@ export async function main(argv, env, io = {}) {
           maxDisplayBytes,
           // --print writes nothing to disk.
           saveBody: async (ext) => {
-            if (flags.print) return null;
+          if (flags.print) return null;
+          const path = join(responseDir, `response-body.${ext}`);
+          const tmp = `${path}.${process.pid}.tmp`;
+          try {
             mkdirSync(responseDir, { recursive: true, mode: 0o700 });
-            const path = join(responseDir, `response-body.${ext}`);
-            const tmp = `${path}.${process.pid}.tmp`;
             await result.saveBodyTo(tmp);
             chmodSync(tmp, 0o600);
             renameSync(tmp, path);
             return path;
-          },
+          } catch (error) {
+            // Disk full, permissions, …: show the response without the copy.
+            rmSync(tmp, { force: true });
+            notes.push(`could not save the full body to ${path}: ${error.message}`);
+            return null;
+          }
+        },
         });
         summary = document.split('\n')[0].replace(/^# /, '');
       }
@@ -420,7 +432,12 @@ export async function main(argv, env, io = {}) {
   } catch {
     // not ours to change (e.g. a shared ZED_HTTP_RESPONSE_DIR); keep going
   }
-  writeAtomic(responseFile, document);
+  try {
+    writeAtomic(responseFile, document);
+  } catch (error) {
+    stderr(`zed-http: could not write ${responseFile}: ${error.message}\n${summary}`);
+    return exitCode || 1;
+  }
   (exitCode === 0 ? stdout : stderr)(`${summary}\nresponse: ${responseFile}`);
 
   if (flags.open && env.ZED_HTTP_OPEN !== 'never') {

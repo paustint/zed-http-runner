@@ -523,6 +523,13 @@ in `test/`). The main ones:
     writing a failure document;
   - response headers are capped at 8 MB (older curl has no limit);
   - a pasted `--max-redirs` is at most 50.
+- **pass 8** (Gemini):
+  - a disk-full error while streaming could leave zed-http waiting
+    forever;
+  - headers over 8 MB slipped through when curl finished between two
+    checks;
+  - a failed copy of a saved body crashed and left a partial file (now a
+    note in the response).
 
 ## Layout
 
