@@ -266,10 +266,11 @@ shell):
   changes. Zed builds from the commit, not the working tree.
 - **Parser ABI 14** (`tree-sitter generate --abi 14`), accepted by every Zed
   release of the last two years. Zed's current tree-sitter accepts ABI 13–15.
-- **Launcher with a remembered node.** `~/.local/bin/zed-http` records the real
-  path of the node that ran `setup.sh` (resolving fnm/volta shims). It falls
-  back to `node` on PATH and the usual install locations, so it still works if
-  that version is removed.
+- **Launcher with a remembered node.** `~/.local/bin/zed-http` records the
+  node that `setup.sh` found. Stable paths such as `/opt/homebrew/bin/node`
+  are kept as they are; fnm's temporary per-shell shims are resolved to the
+  real binary. If that node goes away, the launcher falls back to `node` on
+  PATH and the usual install locations.
 
 ## Known gaps compared with VS Code REST Client
 
