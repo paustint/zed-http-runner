@@ -491,7 +491,7 @@
                 "members": [
                   {
                     "type": "SYMBOL",
-                    "name": "comment"
+                    "name": "_line_end"
                   },
                   {
                     "type": "BLANK"
@@ -521,7 +521,7 @@
                 "members": [
                   {
                     "type": "SYMBOL",
-                    "name": "comment"
+                    "name": "_line_end"
                   },
                   {
                     "type": "BLANK"
@@ -532,6 +532,47 @@
           }
         ]
       }
+    },
+    "_line_end": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "TOKEN",
+            "content": {
+              "type": "PREC",
+              "value": 6,
+              "content": {
+                "type": "PATTERN",
+                "value": "(#|\\/\\/)[^\\r\\n]*"
+              }
+            }
+          },
+          "named": true,
+          "value": "comment"
+        },
+        {
+          "type": "FIELD",
+          "name": "trailing",
+          "content": {
+            "type": "ALIAS",
+            "content": {
+              "type": "TOKEN",
+              "content": {
+                "type": "PREC",
+                "value": 6,
+                "content": {
+                  "type": "PATTERN",
+                  "value": "([^#\\/ \\t\\r\\n]|\\/[^\\/\\r\\n])[^\\r\\n]*|\\/"
+                }
+              }
+            },
+            "named": true,
+            "value": "trailing_text"
+          }
+        }
+      ]
     },
     "method": {
       "type": "TOKEN",
@@ -640,7 +681,7 @@
       "type": "TOKEN",
       "content": {
         "type": "PREC",
-        "value": 2,
+        "value": 8,
         "content": {
           "type": "PATTERN",
           "value": "HTTP\\/[0-9](\\.[0-9])?"

@@ -270,6 +270,16 @@
           }
         ]
       },
+      "trailing": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "trailing_text",
+            "named": true
+          }
+        ]
+      },
       "url": {
         "multiple": false,
         "required": true,
@@ -516,6 +526,10 @@
   },
   {
     "type": "title",
+    "named": true
+  },
+  {
+    "type": "trailing_text",
     "named": true
   },
   {

@@ -148,13 +148,20 @@ module.exports = grammar({
         field('method', $.method),
         field('url', $.url),
         optional(field('version', $.http_version)),
-        // `GET http://x # note`: a comment to the end of the line, and the
-        // headers below still belong to the request.
-        optional($.comment),
+        optional($._line_end),
       ),
       // A bare URL means GET, as in REST Client.
-      seq(field('url', alias($._bare_url, $.url)), optional($.comment)),
+      seq(field('url', alias($._bare_url, $.url)), optional($._line_end)),
     )),
+
+    // The rest of a request line: `# note` / `// note` is a comment (the
+    // headers below still belong to the request); anything else is
+    // `trailing` text, so a second request can never start on the same line.
+    // Both outrank every token that could start a new block, even `###`.
+    _line_end: $ => choice(
+      alias(token(prec(PREC.value, /(#|\/\/)[^\r\n]*/)), $.comment),
+      field('trailing', alias(token(prec(PREC.value, /([^#\/ \t\r\n]|\/[^\/\r\n])[^\r\n]*|\//)), $.trailing_text)),
+    ),
 
     // The trailing blank is part of the token so that a body line such as
     // "GETTING STARTED" is not mistaken for a request line.
@@ -175,7 +182,8 @@ module.exports = grammar({
       repeat(choice($._immediate_variable, $._immediate_url_text)),
     )),
 
-    http_version: _ => token(prec(PREC.keyword, /HTTP\/[0-9](\.[0-9])?/)),
+    // Above `trailing_text`, the only other token valid after a URL.
+    http_version: _ => token(prec(PREC.variable, /HTTP\/[0-9](\.[0-9])?/)),
 
     header: $ => seq(
       field('name', $.header_name),
