@@ -67,7 +67,7 @@ fails:
 | 3 | The gutter ▶ appears and runs the extension's task (`languages/http-request/tasks.json`). The source says Zed loads `tasks.json` from an extension's language directory and offers it for runnables with a matching tag. | Use the command palette: `task: spawn` → "HTTP: send request" with the cursor inside a request. If the task is missing there too, copy the task from `languages/http-request/tasks.json` into `~/.config/zed/tasks.json` (keep `"tags": ["http-request"]`). Check that `"gutter": {"runnables": true}` is not turned off in your settings. |
 | 4 | The task finds the launcher. Zed runs the command through your login shell; the command is `"$HOME/.local/bin/zed-http" send`, so PATH does not matter. | Open the terminal panel. The task's tab shows the error. Run `~/.local/bin/zed-http doctor` there. |
 | 5 | Terminal behaviour: `"reveal": "never"` keeps the terminal hidden; `"hide": "on_success"` closes the task's tab after a success. On a failure the tab stays in the terminal panel without popping up, but the error document opens in the editor instead. | If you would rather see the terminal on every run, override the task in `~/.config/zed/tasks.json` with `"reveal": "no_focus"`. Failures that happen before any document can be written (node missing, so the launcher exits 127; no `zed` command found) only show in that hidden terminal tab: open the terminal panel. |
-| 6 | Theme colours: the capture names are standard (`@keyword`, `@link_uri`, `@property`, `@string`, `@attribute`, `@title`, ...). JSON, HTML and XML bodies are injected; HTML and XML only highlight if those Zed extensions are installed. | Cosmetic. Edit `languages/http-request/highlights.scm` and reinstall. |
+| 6 | Theme colours: the capture names are standard (`@keyword`, `@link_uri`, `@property`, `@string`, `@attribute`, `@title`, ...). JSON and XML bodies are injected (XML highlights only if Zed's XML extension is installed; HTML is deliberately not injected, see Safety). | Cosmetic. Edit `languages/http-request/highlights.scm` and reinstall. |
 | 7 | `"save": "current"` saves the file before sending, so `@variables` read from disk are current. | Harmless if it does nothing; variables then come from the last save. |
 | 8 | The global "HTTP: send selection" task gets the selection as `$ZED_SELECTED_TEXT` (Zed exports it for every task). It is listed in every buffer and only ever sends the selection (`--selection-only`); with nothing selected it writes a "select a request" document. | Check `zed: open log`; run `~/.local/bin/zed-http doctor` in Zed's terminal. |
 | 9 | Zed picks the "HTTP Response" language for the `.http-response` file (a second language in this extension, same grammar, no ▶). | Select the language by hand once; the highlighting is the same. |
@@ -158,6 +158,9 @@ To uninstall: remove the extension in Zed, then delete
   was clicked (or, from `task: spawn`, the one holding the cursor) → the
   selection (unsaved buffers) → the request at the cursor row in the saved
   file. A selection holding several requests sends the first one and says so.
+- **One request per line:** anything after `METHOD URL [HTTP/x]` other than
+  a `# comment` makes the line malformed. It gets no ▶, and the CLI refuses
+  it.
 - **Separating requests:** curl commands end at the end of the command, so
   pasted curls can simply follow each other, with or without comments
   between them. A plain request without a body ends at its blank line, or
@@ -188,6 +191,7 @@ Put these in your shell profile. Zed tasks run in a login shell.
 | `ZED_HTTP_RESPONSE_DIR` | `~/Library/Caches/zed-http` (macOS), `$XDG_CACHE_HOME/zed-http` | Where `response.http-response` and saved bodies go |
 | `ZED_HTTP_TIMEOUT` | `120` | Seconds before a request is abandoned (a curl `-m` wins) |
 | `ZED_HTTP_MAX_DISPLAY_BYTES` | `2097152` | Body bytes shown in the tab |
+| `ZED_HTTP_MAX_FILESIZE` | `1G` | Largest download (curl `--max-filesize`), unless the curl command sets its own |
 | `ZED_HTTP_ALLOW_FILE_READS` | unset | `1` lets curl read local files (`-d @file`, `-F f=@file`, `-T`, `-b file`, `-H @file`) |
 | `ZED_HTTP_CURL` | `curl` | curl executable |
 
@@ -226,12 +230,16 @@ shell):
   local file is refused unless `ZED_HTTP_ALLOW_FILE_READS=1`: `-d @file`,
   `-F name=@file`, `-F 'x;headers=<file'`, `-T`, `-b file`, `-H @file`, client
   certificates and keys (`-E`, `--key`), CA files (`--cacert`), and `-z file`.
+  Downloads stop at 1 GB (`ZED_HTTP_MAX_FILESIZE`) unless the command sets
+  `--max-filesize`.
   URLs starting with `@` are refused, because newer curl reads `--url @file`
   from a file.
 - curl runs with `-q` (ignore `~/.curlrc`), `--globoff`,
   `--proto =http,https --proto-redir =http,https`, and without a controlling
   terminal, so it can never stop at an invisible password prompt
   (`-u user` without a password sends an empty one).
+- Request files do not inject HTML either: it would bring JavaScript's test
+  runnables into a file of pasted text.
 - The response file has its own language ("HTTP Response") with no runnables
   query, so nothing a server sends can become a ▶ button. Saved bodies
   (`response-body.bin`, …) cannot turn into request files either: the
@@ -449,6 +457,20 @@ in `test/`). The main ones:
   - a note for multipart `< file` lines.
   - Two reported issues were not bugs: curl accepts `-G -d … --head`, and
     curl has no `--name=value` syntax either.
+- **pass 4:**
+  - text after a request line (`GET http://a http://b`) could start a
+    second request on the same line; it is now `trailing_text`, and such a
+    line gets no ▶;
+  - an inline `# comment` detached the headers below it;
+  - exponential regex backtracking on URLs full of `{{a}}`, and a cubic
+    `{{   …` regex (hidden hangs before curl ran);
+  - a crash on tens of thousands of shell operators;
+  - HTML injection in request files (JavaScript test runnables);
+  - saved bodies named `.js`/`.html`;
+  - the global-task upgrade could touch a copied "HTTP: send request" task;
+  - `XDG_CONFIG_HOME` on macOS;
+  - no download size cap (now `--max-filesize 1G` unless the command sets
+    one).
 
 ## Layout
 
