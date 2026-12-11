@@ -584,3 +584,40 @@ GET http://h/{{a}/b
     (request_line
       (method)
       (url))))
+
+========================================================================
+Text glued to the HTTP version is trailing text, never a second block
+========================================================================
+
+GET https://a/ HTTP/1.1GET http://e/
+GET https://a/ HTTP/1.1curl http://e/
+GET https://a/ HTTP/1.1/x
+GET https://a/ HTTP/1.1#n
+
+---
+
+(document
+  (request
+    (request_line
+      (method)
+      (url)
+      (http_version)
+      (trailing_text)))
+  (request
+    (request_line
+      (method)
+      (url)
+      (http_version)
+      (trailing_text)))
+  (request
+    (request_line
+      (method)
+      (url)
+      (http_version)
+      (trailing_text)))
+  (request
+    (request_line
+      (method)
+      (url)
+      (http_version)
+      (comment))))

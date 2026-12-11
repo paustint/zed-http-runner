@@ -474,24 +474,38 @@
                 "type": "CHOICE",
                 "members": [
                   {
-                    "type": "FIELD",
-                    "name": "version",
-                    "content": {
-                      "type": "SYMBOL",
-                      "name": "http_version"
-                    }
-                  },
-                  {
-                    "type": "BLANK"
-                  }
-                ]
-              },
-              {
-                "type": "CHOICE",
-                "members": [
-                  {
-                    "type": "SYMBOL",
-                    "name": "_line_end"
+                    "type": "CHOICE",
+                    "members": [
+                      {
+                        "type": "SEQ",
+                        "members": [
+                          {
+                            "type": "FIELD",
+                            "name": "version",
+                            "content": {
+                              "type": "SYMBOL",
+                              "name": "http_version"
+                            }
+                          },
+                          {
+                            "type": "CHOICE",
+                            "members": [
+                              {
+                                "type": "SYMBOL",
+                                "name": "_after_version"
+                              },
+                              {
+                                "type": "BLANK"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "type": "SYMBOL",
+                        "name": "_line_end"
+                      }
+                    ]
                   },
                   {
                     "type": "BLANK"
@@ -532,6 +546,47 @@
           }
         ]
       }
+    },
+    "_after_version": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "TOKEN",
+            "content": {
+              "type": "PREC",
+              "value": 6,
+              "content": {
+                "type": "PATTERN",
+                "value": "(#|\\/\\/)[^\\r\\n]*"
+              }
+            }
+          },
+          "named": true,
+          "value": "comment"
+        },
+        {
+          "type": "FIELD",
+          "name": "trailing",
+          "content": {
+            "type": "ALIAS",
+            "content": {
+              "type": "IMMEDIATE_TOKEN",
+              "content": {
+                "type": "PREC",
+                "value": 6,
+                "content": {
+                  "type": "PATTERN",
+                  "value": "[ \\t]*(([^#\\/ \\t\\r\\n]|\\/[^\\/\\r\\n])[^\\r\\n]*|\\/)"
+                }
+              }
+            },
+            "named": true,
+            "value": "trailing_text"
+          }
+        }
+      ]
     },
     "_line_end": {
       "type": "CHOICE",

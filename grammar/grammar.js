@@ -150,12 +150,21 @@ module.exports = grammar({
       seq(
         field('method', $.method),
         field('url', $.url),
-        optional(field('version', $.http_version)),
-        optional($._line_end),
+        optional(choice(
+          seq(field('version', $.http_version), optional($._after_version)),
+          $._line_end,
+        )),
       ),
       // A bare URL means GET, as in REST Client.
       seq(field('url', alias($._bare_url, $.url)), optional($._line_end)),
     )),
+
+    // After `HTTP/x` even glued text (`HTTP/1.1GET …`) is trailing, so it can
+    // never start a second block on the line; `#…` / `//…` stay comments.
+    _after_version: $ => choice(
+      alias(token(prec(PREC.value, /(#|\/\/)[^\r\n]*/)), $.comment),
+      field('trailing', alias(token.immediate(prec(PREC.value, /[ \t]*(([^#\/ \t\r\n]|\/[^\/\r\n])[^\r\n]*|\/)/)), $.trailing_text)),
+    ),
 
     // The rest of a request line: `# note` / `// note` is a comment (the
     // headers below still belong to the request); anything else is
