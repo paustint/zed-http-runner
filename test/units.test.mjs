@@ -351,3 +351,26 @@ describe('response formatting', () => {
     assert.equal(doc, '# GET http://x/ HTTP/1.1 200 OK → 200 OK · 5 ms · 3 B · 2026-12-10 21:03:04\n# note: two lines\nHTTP/1.1 200 OK\nx: y\n\nhi\n');
   });
 });
+
+describe('global task installer', async () => {
+  const { addTask, LABEL } = await import('../scripts/install-global-task.mjs');
+  const task = '{\n  "label": "HTTP: send selection"\n}';
+  const parse = (text) => JSON.parse(text.replace(/\/\/[^\n]*/g, '').replace(/,(\s*[\]}])/g, '$1'));
+
+  it('keeps comments and existing tasks', () => {
+    const before = '// Static tasks configuration.\n//\n// Example: [ "x" ]\n[\n  {\n    "label": "Example task", // trailing\n    "command": "echo ]"\n  }\n]\n';
+    const { text, changed } = addTask(before, task);
+    assert.ok(changed);
+    assert.ok(text.startsWith('// Static tasks configuration.\n//\n// Example: [ "x" ]\n'));
+    assert.deepEqual(parse(text).map((t) => t.label), ['Example task', LABEL]);
+  });
+
+  it('handles empty arrays, trailing commas and repeats', () => {
+    assert.deepEqual(parse(addTask('[]', task).text).map((t) => t.label), [LABEL]);
+    assert.deepEqual(parse(addTask('[\n  // nothing yet\n]\n', task).text).map((t) => t.label), [LABEL]);
+    assert.deepEqual(parse(addTask('[{"label": "a", "command": "b"},]', task).text).map((t) => t.label), ['a', LABEL]);
+    const once = addTask('[]', task).text;
+    assert.equal(addTask(once, task).changed, false);
+    assert.throws(() => addTask('{"not": "an array"}', task), /not a JSON array/);
+  });
+});
