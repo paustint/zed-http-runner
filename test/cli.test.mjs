@@ -1,0 +1,483 @@
+// Runs the real CLI (a child process, as the Zed task does) against a local
+// server. Nothing here talks to another host.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync, chmodSync, readdirSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { BIG_JSON, PNG, start } from './support/server.mjs';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const CLI = join(root, 'cli', 'zed-http.mjs');
+let server;
+let base;
+let work;
+
+before(async () => {
+  server = await start();
+  base = server.url;
+  work = mkdtempSync(join(tmpdir(), 'zed-http-test-'));
+});
+after(() => server.close());
+
+let n = 0;
+/** Run `zed-http send` with the request in ZED_CUSTOM_request (as a gutter click does). */
+function send(request, { env = {}, args = [], input } = {}) {
+  const dir = mkdtempSync(join(work, `case${n++}-`));
+  const home = join(dir, 'home');
+  const fullEnv = {
+    PATH: process.env.PATH,
+    HOME: home,
+    ZED_HTTP_RESPONSE_DIR: join(dir, 'out'),
+    ZED_HTTP_OPEN: 'never',
+    ...(request === undefined ? {} : { ZED_CUSTOM_request: request }),
+    ...env,
+  };
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [CLI, 'send', ...args], { env: fullEnv, cwd: dir });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => (stdout += d));
+    child.stderr.on('data', (d) => (stderr += d));
+    if (input !== undefined) child.stdin.end(input);
+    else child.stdin.end();
+    child.on('close', (code) => {
+      const file = join(fullEnv.ZED_HTTP_RESPONSE_DIR, 'response.http');
+      const doc = existsSync(file) ? readFileSync(file, 'utf8') : null;
+      resolve({ code, stdout, stderr, doc, dir, file, outDir: fullEnv.ZED_HTTP_RESPONSE_DIR });
+    });
+  });
+}
+
+/** The JSON body of an /echo response document. */
+function echoed(doc) {
+  const body = doc.slice(doc.indexOf('\n\n') + 2);
+  return JSON.parse(body);
+}
+
+function statusOf(doc) {
+  return doc.split('\n').find((l) => l.startsWith('HTTP/'));
+}
+
+async function closedPort() {
+  const srv = createServer();
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const { port } = srv.address();
+  await new Promise((r) => srv.close(r));
+  return port;
+}
+
+describe('methods', () => {
+  for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
+    it(`plain ${method}`, async () => {
+      const body = method === 'GET' ? '' : '\n\n{"m": "' + method + '"}';
+      const r = await send(`${method} ${base}/echo?x=1${body}`);
+      assert.equal(r.code, 0, r.stderr);
+      assert.match(r.doc.split('\n')[0], new RegExp(`^# ${method} ${base}/echo\\?x=1 → 200 OK · \\d+ ms · `));
+      const e = echoed(r.doc);
+      assert.equal(e.method, method);
+      if (method !== 'GET') assert.equal(e.body, `{"m": "${method}"}`);
+    });
+  }
+
+  it('plain HEAD shows headers and no body', async () => {
+    const r = await send(`HEAD ${base}/echo`);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(statusOf(r.doc), /^HTTP\/1\.1 200 OK/);
+    assert.ok(!r.doc.includes('\n\n'), r.doc);
+  });
+
+  it('curl -X, -I, -X HEAD, -d and -G', async () => {
+    assert.equal(echoed((await send(`curl -X PUT ${base}/echo`)).doc).method, 'PUT');
+    const head = await send(`curl -I ${base}/echo`);
+    assert.equal(head.code, 0);
+    assert.match(head.doc, /^# HEAD /);
+    const xhead = await send(`curl -X 'HEAD' ${base}/echo`);
+    assert.equal(xhead.code, 0, xhead.doc);
+    assert.match(xhead.doc, /note: sent -X HEAD as --head/);
+    const post = echoed((await send(`curl ${base}/echo -d 'a=1'`)).doc);
+    assert.equal(post.method, 'POST');
+    assert.equal(post.body, 'a=1');
+    const get = echoed((await send(`curl -G ${base}/echo -d 'a=1' --data-urlencode 'b=x y'`)).doc);
+    assert.equal(get.method, 'GET');
+    assert.deepEqual(get.query, { a: '1', b: 'x y' });
+  });
+});
+
+describe('headers, bodies and cookies', () => {
+  it('sends plain headers, including empty and repeated ones', async () => {
+    const r = await send(`GET ${base}/echo\nX-One: 1\nX-Empty:\nX-Rep: a\nX-Rep: b\nUser-Agent: zed-test`);
+    const h = echoed(r.doc).headers;
+    assert.equal(h['x-one'], '1');
+    assert.equal(h['x-empty'], '');
+    assert.equal(h['x-rep'], 'a, b');
+    assert.equal(h['user-agent'], 'zed-test');
+  });
+
+  it('sends a multi-line JSON body exactly, minus trailing blank lines', async () => {
+    const body = '{\n  "a": 1,\n\n  "b": "# not a comment",\n  "c": "{{not a var}}"\n}';
+    const r = await send(`POST ${base}/echo\nContent-Type: application/json\n\n${body}\n\n\n`);
+    assert.equal(echoed(r.doc).body, body);
+    assert.match(r.doc, /note: unresolved variables left as written: \{\{not a var\}\}/);
+  });
+
+  it('accepts a body directly after the headers', async () => {
+    const r = await send(`POST ${base}/echo\nContent-Type: application/json\n{"direct":true}`);
+    assert.equal(echoed(r.doc).body, '{"direct":true}');
+  });
+
+  it('runs a Chrome "Copy as cURL" command', async () => {
+    const cmd = `curl '${base}/echo?limit=20&cursor=abc%3D%3D' \\
+  -H 'accept: application/json, text/plain, */*' \\
+  -H 'accept-language: en-US,en;q=0.9' \\
+  -b '_ga=GA1.1.123; session=abc123' \\
+  -H 'content-type: application/json' \\
+  -H 'sec-ch-ua: "Chromium";v="131", "Not_A Brand";v="24"' \\
+  -H 'user-agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' \\
+  --data-raw $'{"note":"it\\'s here\\\\nnext","e":"\\u00e9"}'`;
+    const r = await send(cmd);
+    assert.equal(r.code, 0, r.doc);
+    const e = echoed(r.doc);
+    assert.equal(e.method, 'POST');
+    assert.deepEqual(e.query, { limit: '20', cursor: 'abc==' });
+    assert.equal(e.headers.cookie, '_ga=GA1.1.123; session=abc123');
+    assert.equal(e.headers['sec-ch-ua'], '"Chromium";v="131", "Not_A Brand";v="24"');
+    assert.equal(e.body, '{"note":"it\'s here\\nnext","e":"é"}');
+  });
+
+  it('runs a Firefox one-line command with --compressed', async () => {
+    const r = await send(`curl '${base}/gzip' --compressed -X POST -H 'Accept: */*' -H 'Cookie: a=b; c=d' --data-raw '{"q":1}'`);
+    assert.equal(r.code, 0, r.doc);
+    assert.match(r.doc, /\{\n {2}"compressed": true\n\}/);
+  });
+
+  it('plain requests decode compressed responses', async () => {
+    const r = await send(`GET ${base}/gzip`);
+    assert.match(r.doc, /"compressed": true/);
+  });
+
+  it('double-quoted and escaped arguments', async () => {
+    const r = await send(`curl "${base}/echo" -H "X-Q: \\"quoted\\" \\$5" --data-binary "line\\\\n" -H X-B:\\ spaced`);
+    const e = echoed(r.doc);
+    assert.equal(e.headers['x-q'], '"quoted" $5');
+    assert.equal(e.headers['x-b'], 'spaced');
+    assert.equal(e.body, 'line\\n');
+  });
+
+  it('multipart form fields', async () => {
+    const e = echoed((await send(`curl ${base}/echo -F 'name=widget' --form-string 'note=@literal'`)).doc);
+    assert.match(e.headers['content-type'], /^multipart\/form-data/);
+    assert.match(e.body, /name="note"\r\n\r\n@literal/);
+  });
+
+  it('shows Set-Cookie response headers', async () => {
+    const r = await send(`curl ${base}/cookies -b 'a=1'`);
+    assert.match(r.doc, /^set-cookie: session=abc; Path=\/; HttpOnly$/m);
+    assert.match(r.doc, /^set-cookie: theme=dark$/m);
+    assert.equal(echoed(r.doc).cookie, 'a=1');
+  });
+});
+
+describe('responses', () => {
+  it('plain requests follow redirects and say so', async () => {
+    const r = await send(`GET ${base}/redirect/2`);
+    assert.equal(r.code, 0);
+    assert.match(r.doc, /^# followed 2 redirects to .*\/echo\?redirected=1$/m);
+    assert.match(statusOf(r.doc), /200 OK/);
+  });
+
+  it('curl only follows redirects with -L', async () => {
+    const r = await send(`curl ${base}/redirect/1`);
+    assert.match(statusOf(r.doc), /302 Found/);
+    assert.match(r.doc, /\nmoved\n$/);
+    const l = await send(`curl -L ${base}/redirect/1`);
+    assert.match(statusOf(l.doc), /200 OK/);
+  });
+
+  it('shows 4xx and 5xx responses as responses (exit 0)', async () => {
+    for (const code of [404, 500]) {
+      const r = await send(`GET ${base}/status/${code}`);
+      assert.equal(r.code, 0);
+      assert.match(statusOf(r.doc), new RegExp(` ${code} `));
+      assert.match(r.doc, new RegExp(`"status": ${code}`));
+    }
+    const failed = await send(`curl --fail ${base}/status/404`);
+    assert.equal(failed.code, 0);
+    assert.match(failed.doc, /note: curl exited with code 22/);
+  });
+
+  it('keeps big integers and number formatting in JSON', async () => {
+    const r = await send(`GET ${base}/big`);
+    assert.match(r.doc, /"id": 12345678901234567890,/);
+    assert.match(r.doc, /"price": 1\.10,/);
+    assert.match(r.doc, /"name": "caf\\u00e9"/);
+    assert.match(r.doc, /"empty": \{\},\n {4}"none": \[\]/);
+    assert.ok(BIG_JSON.length > 0);
+  });
+
+  it('leaves invalid JSON, HTML and XML as they are', async () => {
+    assert.match((await send(`GET ${base}/invalid-json`)).doc, /\n\{"truncated": \[1, 2\n$/);
+    assert.match((await send(`GET ${base}/html`)).doc, /\n<!doctype html>\n<html><body><h1>Hello<\/h1><\/body><\/html>\n$/);
+    assert.match((await send(`GET ${base}/xml`)).doc, /<items><item id="1">widget<\/item><\/items>\n$/);
+  });
+
+  it('decodes a declared charset', async () => {
+    assert.match((await send(`GET ${base}/latin1`)).doc, /\ncafé\n$/);
+  });
+
+  it('204 has no body section', async () => {
+    const r = await send(`DELETE ${base}/empty`);
+    assert.match(statusOf(r.doc), /204 No Content/);
+    assert.ok(r.doc.endsWith(`${statusOf(r.doc)}\n`) || !/\n\n/.test(r.doc), r.doc);
+  });
+
+  it('saves binary bodies to a file', async () => {
+    const r = await send(`GET ${base}/png`);
+    const saved = join(r.outDir, 'response-body.png');
+    assert.match(r.doc, new RegExp(`\\[binary body: ${PNG.length} bytes, image/png; saved to ${saved.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]`));
+    assert.deepEqual(readFileSync(saved), PNG);
+  });
+
+  it('truncates large bodies and saves the full one', async () => {
+    const bytes = 3 * 1024 * 1024;
+    const r = await send(`GET ${base}/large?bytes=${bytes}`, { env: { ZED_HTTP_MAX_DISPLAY_BYTES: String(1024 * 1024) } });
+    assert.equal(r.code, 0);
+    assert.match(r.doc, /note: body is 3\.0 MB; showing the first 1\.0 MB, full body saved to .*response-body\.txt/);
+    assert.ok(r.doc.length < 1024 * 1024 + 2000);
+    assert.equal(statSync(join(r.outDir, 'response-body.txt')).size, bytes);
+  });
+
+  it('pretty-prints a large JSON array', async () => {
+    const r = await send(`GET ${base}/large-json?items=20000`);
+    assert.equal(r.code, 0);
+    assert.match(r.doc, /\n\[\n {2}\{\n {4}"i": 0,\n {4}"name": "item 0"\n {2}\},/);
+    assert.match(r.doc, /"i": 19999,/);
+  });
+
+  it('writes the response file privately and reuses the same path', async () => {
+    const r = await send(`GET ${base}/echo`);
+    assert.equal(statSync(r.file).mode & 0o777, 0o600);
+    assert.equal(statSync(r.outDir).mode & 0o777, 0o700);
+    const again = await send(`GET ${base}/status/500`, { env: { ZED_HTTP_RESPONSE_DIR: r.outDir } });
+    assert.equal(again.file, r.file);
+    assert.match(readFileSync(r.file, 'utf8'), / 500 /);
+    assert.deepEqual(readdirSync(r.outDir).sort(), ['response.http']);
+  });
+});
+
+describe('failures', () => {
+  it('connection refused: exit 1 and an error document', async () => {
+    const port = await closedPort();
+    const r = await send(`curl http://127.0.0.1:${port}/`);
+    assert.equal(r.code, 1);
+    assert.match(r.doc, /^# zed-http: request failed\n# GET http:\/\/127\.0\.0\.1:\d+\/ · .*\n#\n# curl: \(7\) /);
+    assert.match(r.stderr, /request failed/);
+  });
+
+  it('timeout: ZED_HTTP_TIMEOUT and curl -m', async () => {
+    const r = await send(`GET ${base}/slow?ms=3000`, { env: { ZED_HTTP_TIMEOUT: '1' } });
+    assert.equal(r.code, 1);
+    assert.match(r.doc, /curl: \(28\) /);
+    const m = await send(`curl -m 1 ${base}/slow?ms=3000`);
+    assert.equal(m.code, 1);
+    assert.match(m.doc, /curl: \(28\) /);
+  });
+
+  it('missing curl binary', async () => {
+    const r = await send(`GET ${base}/echo`, { env: { ZED_HTTP_CURL: '/nonexistent/curl' } });
+    assert.equal(r.code, 2);
+    assert.match(r.doc, /could not run curl/);
+  });
+
+  it('invalid input: exit 2, nothing sent, reason in the document', async () => {
+    for (const [request, re] of [
+      ['', /no request found/],
+      ['hello world', /no request found/],
+      ['GET http://x\nnot a header', /expected a header/],
+      ['GET http://x/ trailing words', /expected "METHOD URL/],
+      ['curl -H "a: b"', /no URL/],
+      ['curl http://a http://b', /2 URLs/],
+      ['curl --frobnicate http://x', /--frobnicate is not supported/],
+      ['curl -K cfg http://x', /-K is not supported: it reads options from a file/],
+      ['curl -c jar http://x', /writes a file/],
+      ['curl --next http://x', /more than one request/],
+      ["curl 'http://x", /unterminated single quote/],
+      ['wget http://x', /no request found/],
+      ['sudo curl http://x', /no request found/],
+      ['FOO=1 curl http://x', /no request found/],
+      ['/usr/bin/curl http://x', /no request found/],
+    ]) {
+      const r = await send(request);
+      assert.equal(r.code, 2, `${request}: ${r.doc}`);
+      assert.match(r.doc, /^# zed-http: nothing was sent/);
+      assert.match(r.doc, re, request);
+    }
+  });
+
+  it('refuses local file reads unless ZED_HTTP_ALLOW_FILE_READS=1', async () => {
+    const file = join(work, 'payload.txt');
+    writeFileSync(file, 'from a file');
+    const refused = await send(`curl ${base}/echo -d @${file}`);
+    assert.equal(refused.code, 2);
+    assert.match(refused.doc, /would read a local file/);
+    const allowed = await send(`curl ${base}/echo -d @${file}`, { env: { ZED_HTTP_ALLOW_FILE_READS: '1' } });
+    assert.equal(echoed(allowed.doc).body, 'from a file');
+  });
+
+  it('only allows http and https, also across redirects', async () => {
+    const r = await send('curl --url file:///etc/passwd');
+    assert.equal(r.code, 1);
+    assert.match(r.doc, /curl: \(1\) Protocol "file" disabled|not supported/);
+    assert.ok(!r.doc.includes('root:'));
+  });
+});
+
+describe('shell safety: nothing but curl ever runs', () => {
+  const marker = () => join(work, `pwned-${n++}`);
+  const attacks = (m) => [
+    `curl ${'$'}(touch ${m}) ${'$'}{HOME}`,
+    `curl http://127.0.0.1:1/$(touch ${m})`,
+    `curl "http://127.0.0.1:1/$(touch ${m})"`,
+    `curl \`touch ${m}\``,
+    `curl http://127.0.0.1:1/ ; touch ${m}`,
+    `curl http://127.0.0.1:1/ && touch ${m}`,
+    `curl http://127.0.0.1:1/ | sh -c 'touch ${m}'`,
+    `curl http://127.0.0.1:1/ > ${m}`,
+    `curl http://127.0.0.1:1/ \\\n; touch ${m}`,
+    `curl http://127.0.0.1:1/ -o ${m}`,
+    `curl http://127.0.0.1:1/ --libcurl ${m}`,
+    `curl http://127.0.0.1:1/ -c ${m}`,
+    `curl http://127.0.0.1:1/ -D ${m}`,
+    `curl http://127.0.0.1:1/ --trace ${m}`,
+    `curl http://127.0.0.1:1/ --stderr ${m}`,
+  ];
+
+  for (let k = 0; k < attacks('M').length; k++) {
+    it(`attack ${k + 1}: ${attacks('M')[k].replace(/\n/g, '⏎')}`, async () => {
+      const m = marker();
+      const r = await send(attacks(m)[k], { env: { ZED_HTTP_TIMEOUT: '2' } });
+      assert.ok(!existsSync(m), `marker file was created: ${r.doc}`);
+      assert.notEqual(r.code, 0, r.doc);
+    });
+  }
+
+  it('quoted metacharacters are sent literally', async () => {
+    const m = marker();
+    const r = await send(`curl '${base}/echo' -H 'X-A: $(touch ${m})' -H $'X-B: \`touch ${m}\`; rm' --data-raw 'a && b | c > d'`);
+    assert.ok(!existsSync(m));
+    const e = echoed(r.doc);
+    assert.equal(e.headers['x-a'], `$(touch ${m})`);
+    assert.equal(e.headers['x-b'], `\`touch ${m}\`; rm`);
+    assert.equal(e.body, 'a && b | c > d');
+  });
+
+  it('variable values are never shell-interpreted', async () => {
+    const m = marker();
+    const r = await send(`curl '{{base}}/echo' -H 'X-V: {{evil}}'`, {
+      env: { ZED_SELECTED_TEXT: `@base = ${base}\n@evil = $(touch ${m}); \`id\`\ncurl '{{base}}/echo' -H 'X-V: {{evil}}'` },
+    });
+    assert.ok(!existsSync(m));
+    assert.equal(echoed(r.doc).headers['x-v'], `$(touch ${m}); \`id\``);
+  });
+
+  it('~/.curlrc is ignored', async () => {
+    const r1 = await send(`curl ${base}/echo`);
+    const home = join(r1.dir, 'home');
+    const m = marker();
+    const { mkdirSync } = await import('node:fs');
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, '.curlrc'), `output = "${m}"\nheader = "X-Curlrc: yes"\n`);
+    const r = await send(`curl ${base}/echo`, { env: { HOME: home } });
+    assert.ok(!existsSync(m));
+    assert.equal(echoed(r.doc).headers['x-curlrc'], undefined);
+  });
+});
+
+describe('where the request comes from', () => {
+  it('file variables from ZED_FILE, overridden by the request text', async () => {
+    const file = join(work, 'vars.http');
+    writeFileSync(file, `@base = ${base}\n@who = file\n\nGET {{base}}/echo?who={{who}}\n`);
+    const r = await send(`GET {{base}}/echo?who={{who}}&t={{$timestamp}}`, { env: { ZED_FILE: file, ZED_ROW: '4' } });
+    assert.equal(echoed(r.doc).query.who, 'file');
+    assert.match(echoed(r.doc).query.t, /^\d{10}$/);
+    const sel = await send(undefined, { env: { ZED_FILE: file, ZED_SELECTED_TEXT: '@who = selection\nGET {{base}}/echo?who={{who}}' } });
+    assert.equal(echoed(sel.doc).query.who, 'selection');
+  });
+
+  it('variables work in curl commands too', async () => {
+    const r = await send(`curl '{{base}}/echo' -H 'X-Id: {{$guid}}'`, { env: { ZED_SELECTED_TEXT: `@base = ${base}\ncurl '{{base}}/echo' -H 'X-Id: {{$guid}}'` } });
+    assert.match(echoed(r.doc).headers['x-id'], /^[0-9a-f-]{36}$/);
+  });
+
+  it('a selection with a request wins over the clicked request', async () => {
+    const r = await send(`GET ${base}/echo?from=click`, { env: { ZED_SELECTED_TEXT: `GET ${base}/echo?from=selection\n\n###\nGET ${base}/echo?from=second` } });
+    assert.equal(echoed(r.doc).query.from, 'selection');
+    assert.match(r.doc, /note: the selection contains 2 requests; sent the first/);
+  });
+
+  it('a selection without a request is ignored', async () => {
+    const r = await send(`GET ${base}/echo?from=click`, { env: { ZED_SELECTED_TEXT: 'echo' } });
+    assert.equal(echoed(r.doc).query.from, 'click');
+  });
+
+  it('ZED_FILE + ZED_ROW when there is no captured request', async () => {
+    const file = join(work, 'rows.http');
+    writeFileSync(file, `### a\nGET ${base}/echo?r=a\n\n### b\n# comment\ncurl ${base}/echo?r=b \\\n  -H 'x: y'\n`);
+    for (const [row, expected] of [[2, 'a'], [1, 'a'], [3, 'a'], [5, 'b'], [7, 'b']]) {
+      const r = await send(undefined, { env: { ZED_FILE: file, ZED_ROW: String(row) } });
+      assert.equal(echoed(r.doc).query.r, expected, `row ${row}`);
+    }
+    const flags = await send(undefined, { args: ['--file', file, '--line', '6'] });
+    assert.equal(echoed(flags.doc).query.r, 'b');
+  });
+
+  it('--stdin and --print', async () => {
+    const r = await send(undefined, { args: ['--stdin', '--print'], input: `GET ${base}/echo?via=stdin` });
+    assert.equal(r.code, 0);
+    assert.equal(r.doc, null, 'nothing written with --print');
+    assert.match(r.stdout, /"via": "stdin"/);
+  });
+});
+
+describe('opening the response in the editor', () => {
+  function stubEditor(dir) {
+    const log = join(dir, 'editor.log');
+    const stub = join(dir, 'fake-zed');
+    writeFileSync(stub, `#!/bin/sh\nprintf '%s\\n' "$@" >> '${log}'\n`);
+    chmodSync(stub, 0o755);
+    return { stub, log };
+  }
+
+  it('runs the editor command with the response path', async () => {
+    const dir = mkdtempSync(join(work, 'ed-'));
+    const { stub, log } = stubEditor(dir);
+    const r = await send(`GET ${base}/echo`, { env: { ZED_HTTP_OPEN: 'always', ZED_HTTP_EDITOR: `${stub} --existing` } });
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(readFileSync(log, 'utf8'), `--existing\n${r.file}\n`);
+  });
+
+  it('opens the error document too', async () => {
+    const dir = mkdtempSync(join(work, 'ed-'));
+    const { stub, log } = stubEditor(dir);
+    const r = await send('not a request', { env: { ZED_HTTP_OPEN: 'always', ZED_HTTP_EDITOR: stub } });
+    assert.equal(r.code, 2);
+    assert.equal(readFileSync(log, 'utf8'), `${r.file}\n`);
+  });
+
+  it('finds zed on PATH; reports a missing editor', async () => {
+    const dir = mkdtempSync(join(work, 'ed-'));
+    const { stub, log } = stubEditor(dir);
+    const { renameSync } = await import('node:fs');
+    renameSync(stub, join(dir, 'zed'));
+    const r = await send(`GET ${base}/echo`, { env: { ZED_HTTP_OPEN: 'always', PATH: `${dir}:${process.env.PATH}` } });
+    assert.equal(readFileSync(log, 'utf8'), `${r.file}\n`);
+    const missing = await send(`GET ${base}/echo`, { env: { ZED_HTTP_OPEN: 'always', ZED_HTTP_EDITOR: '/nonexistent/zed' } });
+    assert.equal(missing.code, 1);
+    assert.ok(missing.doc.startsWith('# GET'), 'the response is still written');
+    assert.match(missing.stderr, /could not run \/nonexistent\/zed/);
+  });
+});

@@ -283,6 +283,8 @@ export async function main(argv, env, io = {}) {
     if (result.spawnError) {
       throw new InputError([`could not run curl (${env.ZED_HTTP_CURL || 'curl'}): ${result.spawnError.message}`], request);
     }
+    // With --head curl copies the headers into --output; a HEAD response has no body.
+    if (request.method === 'HEAD') result.body = Buffer.alloc(0);
     const gotResponse = /^HTTP\//m.test(result.headersText);
     if (!gotResponse) {
       exitCode = 1;
