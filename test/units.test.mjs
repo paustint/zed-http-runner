@@ -73,6 +73,14 @@ describe('shell word splitting', () => {
     assert.equal(errorsOf('curl x/$(id; rm -rf /)').length, 1);
   });
 
+  it('refuses NUL bytes anywhere and handles very long $\'…\' strings', () => {
+    for (const src of ["curl $'a\\x00b'", "curl $'\\0'", "curl $'\\u0000'", "curl 'a\0b'", 'curl "a\0b"', 'curl a\\\0b']) {
+      assert.match(errorsOf(src).join(), /NUL/, JSON.stringify(src));
+    }
+    const long = 'x'.repeat(300000);
+    assert.equal(words(`curl $'${long}'`)[1].length, 300000);
+  });
+
   it('keeps metacharacters inside quotes literal', () => {
     assert.deepEqual(words(`curl '$(id)' $'$(id)' "\\$(id)" '\`id\`' 'a;b|c&&d>e'`), [
       'curl', '$(id)', '$(id)', '$(id)', '`id`', 'a;b|c&&d>e',
@@ -99,7 +107,7 @@ describe('curl option checks', () => {
     const r = ok(['-sSLXPOST', '-H"x: 1"', '-m5', 'http://x']);
     assert.ok(r.args.includes('-L'));
     assert.deepEqual(r.args.slice(r.args.indexOf('-X'), r.args.indexOf('-X') + 2), ['-X', 'POST']);
-    assert.ok(r.hasMaxTime && r.followsRedirects);
+    assert.ok(r.maxTime === 5 && r.followsRedirects);
     assert.ok(!r.args.includes('-s') && !r.args.includes('-S'));
   });
 
@@ -172,6 +180,47 @@ describe('curl option checks', () => {
     assert.match(parseCurlArgs(['http://a', 'http://b']).errors.join(), /2 URLs/);
     assert.match(parseCurlArgs(['--url', 'http://a', 'http://b']).errors.join(), /2 URLs/);
     assert.deepEqual(ok(['--', '-weird']).args, ['--url', '-weird']);
+  });
+
+  it('review findings: -F part headers from files, system credentials, TLS files, -z files', () => {
+    for (const args of [
+      ['-F', 'a=b;headers=@/etc/hostname'],
+      ['-F', 'a=b;HEADERS="</etc/hostname"'],
+      ['--cert', 'client.pem'],
+      ['-E', 'client.pem'],
+      ['--key', 'k.pem'],
+      ['--cacert', 'ca.pem'],
+      ['--pinnedpubkey', 'key.pem'],
+      ['-z', '/etc/passwd'],
+    ]) {
+      assert.match(parseCurlArgs([...args, 'http://x']).errors.join(), /local file/, args.join(' '));
+      assert.deepEqual(parseCurlArgs([...args, 'http://x'], { allowFileReads: true }).errors, [], args.join(' '));
+    }
+    for (const args of [['--ntlm'], ['--ntlm-wb'], ['--negotiate'], ['--proxy-negotiate'], ['--delegation', 'always'], ['--doh-url', 'https://d/'], ['--ssl-auto-client-cert']]) {
+      assert.match(parseCurlArgs([...args, '-u', ':', 'http://x']).errors.join(), /not supported/, args.join(' '));
+    }
+    ok(['--pinnedpubkey', 'sha256//abc=', '-z', 'Wed, 01 Jan 2025 00:00:00 GMT', 'http://x']);
+  });
+
+  it('review findings: negated flags, -X HEAD, -I with -X, -G with -F, -m 0', () => {
+    const noHead = ok(['--no-head', 'http://x']);
+    assert.equal(noHead.method, 'GET');
+    assert.equal(noHead.nobody, false);
+    assert.equal(ok(['-d', 'a=1', '--no-get', 'http://x']).method, 'POST');
+    assert.match(parseCurlArgs(['--no-no-buffer', 'http://x']).errors.join(), /not supported/);
+    const twoX = ok(['-X', 'POST', '-X', 'HEAD', 'http://x']);
+    assert.deepEqual(twoX.args, ['--head', '--url', 'http://x']);
+    assert.ok(twoX.nobody);
+    const headData = ok(['-X', 'HEAD', '-d', 'x', 'http://x']);
+    assert.ok(headData.args.includes('-X') && !headData.nobody, 'no rewrite when there is a body');
+    const iPost = ok(['-I', '-X', 'POST', 'http://x']);
+    assert.equal(iPost.method, 'POST');
+    assert.ok(iPost.nobody);
+    assert.equal(ok(['-G', '-F', 'a=1', 'http://x']).method, 'POST');
+    const m0 = ok(['-m', '0', 'http://x']);
+    assert.equal(m0.maxTime, null);
+    assert.ok(!m0.args.includes('-m'));
+    assert.match(m0.warnings.join(), /not a positive number/);
   });
 
   it('accepts --no-<flag> for boolean options only', () => {
@@ -285,6 +334,17 @@ GET http://x/g
     assert.match(r2.problems[0], /expected "METHOD URL/);
   });
 
+  it('review findings: block starts under a request, URLs with {{ … }}, bodies to ###', () => {
+    const d = parseDocument('GET http://x/a\nhttps://example.com/b\n  https://example.com/c\nGET http://h/q?n={{$randomInt 1 100}}\nhttps://h/{{ v }}\nPOST http://x/d\n\n{\n  // jsonc\n# yaml\nDELETE FROM t;\nhttps://listed\nHTTP/1.1 uses keep-alive\n}\n### end\nGET http://x/e\nHTTP/1.1 999 X\n');
+    assert.deepEqual(d.blocks.map((b) => `${b.kind}:${b.url ?? ''}`), [
+      'request:http://x/a', 'request:https://example.com/b', 'request:https://example.com/c',
+      'request:http://h/q?n={{$randomInt 1 100}}', 'request:https://h/{{ v }}', 'request:http://x/d',
+      'separator:', 'request:http://x/e', 'response:',
+    ]);
+    assert.ok(d.blocks.every((b) => !b.problems?.length));
+    assert.equal(d.blocks[5].body, '{\n  // jsonc\n# yaml\nDELETE FROM t;\nhttps://listed\nHTTP/1.1 uses keep-alive\n}');
+  });
+
   it('first request in a selection', () => {
     const sel = parseDocument('# hi\n\nGET http://x/1\n\n###\ncurl http://x/2\n');
     const { block, count } = firstRequest(sel);
@@ -305,6 +365,13 @@ describe('JSON re-indenting', () => {
     assert.equal(prettyJson(' [ {}, [], null, true ] \n'), '[\n  {},\n  [],\n  null,\n  true\n]');
     assert.equal(prettyJson('﻿"x"'), '"x"');
     assert.equal(prettyJson('42'), '42');
+  });
+
+  it('gives up when the re-indented text would be too long', () => {
+    const deep = '['.repeat(500) + '0,'.repeat(600000) + '0' + ']'.repeat(500);
+    assert.equal(prettyJson(deep, '  ', 2 * 1024 * 1024), null);
+    assert.equal(prettyJson('[1,2]', '  ', 5), null);
+    assert.equal(prettyJson('[1,2]', '  ', 100), '[\n  1,\n  2\n]');
   });
 
   it('rejects what is not JSON', () => {
@@ -331,10 +398,22 @@ describe('response formatting', () => {
     assert.equal(decodeBody(Buffer.from([0xff, 0xfe, 0x00]), ''), null);
     assert.equal(decodeBody(Buffer.from('{"a":1}'), ''), '{"a":1}');
     assert.equal(decodeBody(Buffer.from('<svg/>'), 'image/svg+xml'), '<svg/>');
+    assert.equal(decodeBody(Buffer.from('{}'), 'application/vnd.start+json'), '{}');
+    assert.equal(decodeBody(Buffer.from('a'), 'multipart/form-data; boundary=---tar---'), 'a');
+    // A prefix cut in the middle of "é" decodes without the partial character.
+    assert.equal(decodeBody(Buffer.from('café').subarray(0, 4), 'text/plain', true), 'caf');
   });
 
-  it('keeps notes and values on their comment lines', () => {
-    const doc = renderResponse({
+  it('skips a proxy CONNECT response', () => {
+    assert.equal(finalHeaderBlock('HTTP/1.1 200 Connection established\r\n\r\n'), null);
+    assert.equal(
+      finalHeaderBlock('HTTP/1.1 200 Connection established\r\n\r\nHTTP/2 404\r\nx: y\r\n\r\n').statusLine,
+      'HTTP/2 404',
+    );
+  });
+
+  it('keeps notes and values on their comment lines', async () => {
+    const doc = await renderResponse({
       method: 'GET',
       url: 'http://x/\nHTTP/1.1 200 OK',
       result: {
@@ -346,7 +425,7 @@ describe('response formatting', () => {
       notes: ['two\nlines'],
       now: new Date(2026, 11, 10, 21, 3, 4),
       maxDisplayBytes: 1000,
-      saveBody: () => '/tmp/x',
+      saveBody: async () => '/tmp/x',
     });
     assert.equal(doc, '# GET http://x/ HTTP/1.1 200 OK → 200 OK · 5 ms · 3 B · 2026-12-10 21:03:04\n# note: two lines\nHTTP/1.1 200 OK\nx: y\n\nhi\n');
   });

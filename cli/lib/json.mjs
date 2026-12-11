@@ -1,14 +1,24 @@
 // Re-indents JSON without going through JSON.parse, so the text of every
 // number and string is kept exactly (no float rounding of big integer IDs,
-// no reordering, duplicate keys kept). Returns null if the text is not JSON.
+// no reordering, duplicate keys kept). Returns null if the text is not JSON,
+// or if the re-indented text would be longer than `maxLength` characters.
 
 const MAX_DEPTH = 512;
 const NUMBER = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
 const WHITESPACE = /[ \t\n\r]*/y;
 
-export function prettyJson(text, indent = '  ') {
+export function prettyJson(text, indent = '  ', maxLength = Infinity) {
   let i = text.charCodeAt(0) === 0xfeff ? 1 : 0;
-  const out = [];
+  const parts = [];
+  let length = 0;
+  let tooLong = false;
+  const out = {
+    push(piece) {
+      length += piece.length;
+      if (length > maxLength) tooLong = true;
+      parts.push(piece);
+    },
+  };
 
   const skip = () => {
     WHITESPACE.lastIndex = i;
@@ -45,7 +55,7 @@ export function prettyJson(text, indent = '  ') {
   };
 
   const value = (depth) => {
-    if (depth > MAX_DEPTH) return false;
+    if (depth > MAX_DEPTH || tooLong) return false;
     skip();
     const c = text[i];
     if (c === '{' || c === '[') {
@@ -102,8 +112,8 @@ export function prettyJson(text, indent = '  ') {
     return false;
   };
 
-  if (!value(0)) return null;
+  if (!value(0) || tooLong) return null;
   skip();
   if (i !== text.length) return null;
-  return out.join('');
+  return parts.join('');
 }

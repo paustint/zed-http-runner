@@ -41,7 +41,8 @@
 
 (status_line) @title
 
-(status_code) @number
+(status_line
+  status: (status) @number)
 
 (reason_phrase) @title
 

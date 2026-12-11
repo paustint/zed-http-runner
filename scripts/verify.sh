@@ -40,6 +40,8 @@ step "query checker (tree-sitter $(grep -o 'rev = "[0-9a-f]*"' tools/zed-query-c
 step "queries compile against the wasm grammar; samples parse without errors"
 target/release/zed-query-check --wasm target/grammar/http_request.wasm --lang-dir languages/http-request \
   test/samples/*.http examples/*.http
+target/release/zed-query-check --wasm target/grammar/http_request.wasm --lang-dir languages/http-response \
+  test/samples/response.http
 
 step "CLI, document model and end-to-end tests"
 node --test --test-concurrency=4 "test/*.test.mjs"

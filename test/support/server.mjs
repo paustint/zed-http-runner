@@ -47,6 +47,9 @@ function route(req, res, body) {
       res.writeHead(302, { location: n > 1 ? `/redirect/${n - 1}` : '/echo?redirected=1' });
       return res.end('moved');
     }
+    case 'see-other':
+      res.writeHead(303, { location: '/echo?after=303' });
+      return res.end();
     case 'big':
       return json(res, 200, BIG_JSON);
     case 'png':

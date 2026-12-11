@@ -18,7 +18,8 @@ launcher="$bin_dir/zed-http"
 global_task=0
 install_launcher=1
 
-for arg in "$@"; do
+# `for arg` (not `in "$@"`): bash 3.2 with set -u fails on an empty "$@".
+for arg; do
   case "$arg" in
     --global-task) global_task=1 ;;
     --no-launcher) install_launcher=0 ;;

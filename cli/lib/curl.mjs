@@ -32,14 +32,15 @@ const TABLE = [
   [['form-string'], '', true, 'pass'],
   [['form-escape'], '', false, 'pass'],
   [['url-query'], '', true, 'urlquery'],
-  [['path-as-is', 'globoff', 'request-target-literal'], 'g', false, 'pass'],
+  [['path-as-is'], '', false, 'pass'],
+  [['globoff'], 'g', false, 'pass'],
   [['request-target'], '', true, 'pass'],
   [['compressed', 'tr-encoding', 'raw', 'ignore-content-length'], '', false, 'pass'],
   // auth
   [['user'], 'u', true, 'pass'],
   [['proxy-user'], 'U', true, 'pass'],
-  [['basic', 'digest', 'ntlm', 'ntlm-wb', 'negotiate', 'anyauth', 'sasl-ir'], '', false, 'pass'],
-  [['oauth2-bearer', 'aws-sigv4', 'login-options', 'sasl-authzid', 'delegation', 'service-name'], '', true, 'pass'],
+  [['basic', 'digest', 'anyauth', 'sasl-ir'], '', false, 'pass'],
+  [['oauth2-bearer', 'aws-sigv4', 'login-options', 'sasl-authzid'], '', true, 'pass'],
   [['disallow-username-in-url'], '', false, 'pass'],
   // redirects, timeouts, retries
   [['location', 'location-trusted'], 'L', false, 'location'],
@@ -51,20 +52,24 @@ const TABLE = [
   [['fail'], 'f', false, 'pass'],
   // protocol versions and TLS
   [['http1.0'], '0', false, 'pass'],
-  [['http0.9', 'http1.1', 'http2', 'http2-prior-knowledge', 'http3', 'http3-only', 'tlsv1.0', 'tlsv1.1', 'tlsv1.2', 'tlsv1.3', 'ssl', 'ssl-reqd', 'ssl-allow-beast', 'ssl-no-revoke', 'ssl-revoke-best-effort', 'ssl-auto-client-cert', 'false-start', 'cert-status', 'no-alpn', 'no-npn', 'no-sessionid', 'proxy-insecure', 'proxytunnel', 'doh-insecure', 'suppress-connect-headers', 'haproxy-protocol', 'mptcp', 'ca-native', 'proxy-ca-native'], '', false, 'pass'],
+  [['http0.9', 'http1.1', 'http2', 'http2-prior-knowledge', 'http3', 'http3-only', 'tlsv1.0', 'tlsv1.1', 'tlsv1.2', 'tlsv1.3', 'ssl', 'ssl-reqd', 'ssl-allow-beast', 'ssl-no-revoke', 'ssl-revoke-best-effort', 'false-start', 'cert-status', 'no-alpn', 'no-npn', 'no-sessionid', 'proxy-insecure', 'proxytunnel', 'doh-insecure', 'suppress-connect-headers', 'haproxy-protocol', 'mptcp', 'ca-native', 'proxy-ca-native'], '', false, 'pass'],
   [['insecure'], 'k', false, 'pass'],
   [['tlsv1'], '1', false, 'pass'],
   [['ipv4'], '4', false, 'pass'],
   [['ipv6'], '6', false, 'pass'],
   [['proxytunnel'], 'p', false, 'pass'],
-  [['cacert', 'capath', 'crlfile', 'cert-type', 'key', 'key-type', 'pass', 'pinnedpubkey', 'ciphers', 'tls13-ciphers', 'curves', 'tls-max', 'proxy-cacert', 'proxy-capath', 'proxy-cert', 'proxy-cert-type', 'proxy-key', 'proxy-key-type', 'proxy-pass', 'proxy-ciphers', 'proxy-tls13-ciphers', 'proxy-pinnedpubkey'], '', true, 'pass'],
-  [['cert'], 'E', true, 'pass'],
+  [['cert-type', 'key-type', 'pass', 'ciphers', 'tls13-ciphers', 'curves', 'tls-max', 'proxy-cert-type', 'proxy-key-type', 'proxy-pass', 'proxy-ciphers', 'proxy-tls13-ciphers'], '', true, 'pass'],
+  // Certificates and keys are local files; a client certificate also
+  // identifies you to whatever host the pasted command names.
+  [['cacert', 'capath', 'crlfile', 'key', 'proxy-cacert', 'proxy-capath', 'proxy-cert', 'proxy-key'], '', true, 'tlsfile'],
+  [['cert'], 'E', true, 'tlsfile'],
+  [['pinnedpubkey', 'proxy-pinnedpubkey'], '', true, 'pinned'],
   // connection routing
   [['proxy'], 'x', true, 'pass'],
-  [['preproxy', 'noproxy', 'socks4', 'socks4a', 'socks5', 'socks5-hostname', 'socks5-gssapi-service', 'proxy-service-name', 'resolve', 'connect-to', 'interface', 'local-port', 'dns-servers', 'dns-interface', 'dns-ipv4-addr', 'dns-ipv6-addr', 'doh-url', 'limit-rate', 'max-filesize', 'haproxy-clientip', 'ip-tos', 'vlan-priority'], '', true, 'pass'],
-  [['proxy-basic', 'proxy-digest', 'proxy-ntlm', 'proxy-negotiate', 'proxy-anyauth'], '', false, 'pass'],
+  [['preproxy', 'noproxy', 'socks4', 'socks4a', 'socks5', 'socks5-hostname', 'resolve', 'connect-to', 'interface', 'local-port', 'dns-servers', 'dns-interface', 'dns-ipv4-addr', 'dns-ipv6-addr', 'limit-rate', 'max-filesize', 'haproxy-clientip', 'ip-tos', 'vlan-priority'], '', true, 'pass'],
+  [['proxy-basic', 'proxy-digest', 'proxy-anyauth'], '', false, 'pass'],
   [['range'], 'r', true, 'pass'],
-  [['time-cond'], 'z', true, 'pass'],
+  [['time-cond'], 'z', true, 'timecond'],
   [['speed-limit'], 'Y', true, 'pass'],
   [['speed-time'], 'y', true, 'pass'],
   // output: zed-http owns it
@@ -85,6 +90,9 @@ const TABLE = [
   [['continue-at'], 'C', true, 'output'],
   [['proto', 'proto-redir', 'proto-default'], '', true, 'proto'],
   // refused
+  [['ntlm', 'ntlm-wb', 'negotiate', 'proxy-ntlm', 'proxy-negotiate', 'ssl-auto-client-cert'], '', false, 'reject:sends your system (Kerberos/NTLM/OS) credentials, or runs a helper program'],
+  [['delegation', 'service-name', 'proxy-service-name', 'socks5-gssapi-service'], '', true, 'reject:configures Kerberos credential use'],
+  [['doh-url'], '', true, 'reject:sends an extra DNS request to another URL'],
   [['unix-socket', 'abstract-unix-socket'], '', true, 'reject:talks to a local socket (e.g. the Docker daemon)'],
   [['config'], 'K', true, 'reject:reads options from a file'],
   [['cookie-jar'], 'c', true, 'reject:writes a file'],
@@ -115,7 +123,12 @@ const FILE_READ_CHECKS = {
   data: (v) => v.startsWith('@'),
   urlencode: (v) => /^[^=@]*@/.test(v),
   urlquery: (v) => /^\+?[^=@]*@/.test(v),
-  form: (v) => /^[^=]*=[ \t]*[@<]/.test(v),
+  // name=@file, name=<file, and ;headers=@file / ;headers=<file part headers
+  form: (v) => /^[^=]*=[ \t]*[@<]/.test(v) || /;[ \t]*headers[ \t]*=[ \t]*"?[ \t]*[@<]/i.test(v),
+  tlsfile: () => true,
+  pinned: (v) => !/^sha256\/\//.test(v),
+  // curl reads the value as a date first, and as a file only if that fails.
+  timecond: (v) => Number.isNaN(Date.parse(v.replace(/^[-+=]/, ''))),
   header: (v) => v.startsWith('@'),
   cookie: (v) => !v.includes('='),
   upload: () => true,
@@ -136,7 +149,7 @@ export function parseCurlArgs(words, options = {}) {
   let hasData = false;
   let hasForm = false;
   let hasUpload = false;
-  let hasMaxTime = false;
+  let maxTime = null;
   let followsRedirects = false;
 
   const handle = (spec, shown, value) => {
@@ -169,18 +182,27 @@ export function parseCurlArgs(words, options = {}) {
       case 'method':
         method = value;
         break;
+      // --no-head, --no-get, --no-location switch the behaviour off again.
       case 'head':
-        head = true;
+        head = !spec.negated;
         break;
       case 'get':
-        get = true;
+        get = !spec.negated;
         break;
       case 'location':
-        followsRedirects = true;
+        followsRedirects = !spec.negated;
         break;
-      case 'maxtime':
-        hasMaxTime = true;
+      case 'maxtime': {
+        // curl treats 0 (and garbage) as "no limit"; then zed-http's own
+        // default applies.
+        const seconds = Number(value);
+        maxTime = Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+        if (maxTime === null) {
+          warnings.push(`ignored ${shown} ${truncate(value ?? '', 20)}: not a positive number of seconds`);
+          return;
+        }
         break;
+      }
       case 'data':
       case 'urlencode':
         hasData = true;
@@ -215,9 +237,9 @@ export function parseCurlArgs(words, options = {}) {
       let name = word.slice(2);
       let spec = BY_LONG.get(name);
       // Boolean options can be negated with --no-<name>.
-      if (!spec && name.startsWith('no-')) {
+      if (!spec && name.startsWith('no-') && !name.startsWith('no-no-')) {
         const base = BY_LONG.get(name.slice(3));
-        if (base && !base.arg) spec = { ...base, name: word };
+        if (base && !base.arg) spec = { ...base, name: word, negated: true };
       }
       if (!spec) {
         errors.push(`curl option ${word} is not supported by zed-http`);
@@ -268,20 +290,27 @@ export function parseCurlArgs(words, options = {}) {
     errors.push(`the curl command has ${urls.length} URLs (${urls.map((u) => truncate(u, 30)).join(', ')}); zed-http sends one request at a time`);
   }
 
-  let effectiveMethod;
-  if (method) effectiveMethod = method.toUpperCase();
-  else if (head) effectiveMethod = 'HEAD';
-  else if (get) effectiveMethod = 'GET';
-  else if (hasUpload) effectiveMethod = 'PUT';
-  else if (hasData || hasForm) effectiveMethod = 'POST';
-  else effectiveMethod = 'GET';
-
-  // `-X HEAD` makes curl wait for a body that never comes; send it as --head.
-  if (method && method.toUpperCase() === 'HEAD' && !head) {
-    const at = args.findIndex((a, k) => (a === '-X' || a === '--request') && args[k + 1] === method);
-    if (at >= 0) args.splice(at, 2, '--head');
+  // `-X HEAD` makes curl wait for a body that never comes; send it as
+  // --head (unless there is a body to send, where curl reports the conflict).
+  let nobody = head;
+  if (method && method.toUpperCase() === 'HEAD' && !head && !hasData && !hasForm && !hasUpload) {
+    for (let k = args.length - 2; k >= 0; k--) {
+      if (args[k] === '-X' || args[k] === '--request') args.splice(k, 2);
+    }
+    args.push('--head');
+    nobody = true;
+    method = null;
     warnings.push('sent -X HEAD as --head so curl does not wait for a body');
   }
+
+  let effectiveMethod;
+  if (method) effectiveMethod = method.toUpperCase();
+  else if (nobody) effectiveMethod = 'HEAD';
+  else if (hasUpload) effectiveMethod = 'PUT';
+  else if (hasForm) effectiveMethod = 'POST';
+  else if (get) effectiveMethod = 'GET';
+  else if (hasData) effectiveMethod = 'POST';
+  else effectiveMethod = 'GET';
 
   // The URL goes last, as --url, so a value that starts with "-" can never be
   // read as an option.
@@ -293,7 +322,9 @@ export function parseCurlArgs(words, options = {}) {
     method: effectiveMethod,
     warnings,
     errors,
-    hasMaxTime,
+    maxTime,
+    // With --head curl writes the headers into the body output: no body.
+    nobody,
     followsRedirects,
   };
 }

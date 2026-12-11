@@ -12,15 +12,23 @@
 
 import { prettyJson } from './json.mjs';
 
-const TEXTUAL_TYPE = /^text\/|json|xml|javascript|ecmascript|yaml|x-www-form-urlencoded|graphql|csv|ndjson|svg|html/i;
-const BINARY_TYPE = /^(image|audio|video|font)\/|octet-stream|pdf|zip|gzip|tar|protobuf|msgpack|wasm|x-binary/i;
+// Matched against the media type only (no parameters), so
+// "application/vnd.start+json" or a "boundary=…tar…" is not "binary".
+const TEXTUAL_TYPE = /^text\/|[/+](json|xml|javascript|ecmascript|yaml|x-yaml|csv|graphql|x-www-form-urlencoded|ndjson|x-ndjson|html|svg\+xml)$|\/json[^/]*$/i;
+const BINARY_TYPE = /^(image|audio|video|font)\/|^application\/(octet-stream|pdf|zip|gzip|x-gzip|x-tar|x-7z-compressed|x-bzip2|x-protobuf|protobuf|msgpack|x-msgpack|wasm|vnd\.ms-excel|vnd\.openxmlformats-[\w.-]+)$/i;
 const HEADER_LINE = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+[ \t]*:/;
+// The grammar's status token: anything else would not parse as a response.
+const STATUS_LINE = /^HTTP\/[0-9](\.[0-9])?[ \t]+[0-9]{3}([ \t]|$)/;
 const EXTENSIONS = [
   [/json/i, 'json'], [/html/i, 'html'], [/svg/i, 'svg'], [/xml/i, 'xml'], [/csv/i, 'csv'],
   [/javascript/i, 'js'], [/yaml/i, 'yaml'], [/^text\//i, 'txt'], [/png/i, 'png'], [/jpe?g/i, 'jpg'],
   [/gif/i, 'gif'], [/webp/i, 'webp'], [/avif/i, 'avif'], [/x-icon|vnd.microsoft.icon/i, 'ico'],
   [/pdf/i, 'pdf'], [/zip/i, 'zip'], [/gzip/i, 'gz'],
 ];
+
+function mediaTypeOf(contentType) {
+  return (contentType ?? '').split(';')[0].trim().toLowerCase();
+}
 
 export function formatBytes(n) {
   if (n < 1024) return `${n} B`;
@@ -45,8 +53,10 @@ export function commentLine(text) {
 export function finalHeaderBlock(headersText) {
   const blocks = headersText
     .split(/\r?\n\r?\n/)
-    .map((b) => b.split(/\r?\n/).filter((l) => l !== ''))
-    .filter((lines) => lines.length && /^HTTP\/\S+\s+\d{3}/.test(lines[0]));
+    .map((b) => b.split(/\r?\n/).map((l) => l.replace(/\r/g, ' ')).filter((l) => l.trim() !== ''))
+    .filter((lines) => lines.length && /^HTTP\/\S+\s+\d{3}/.test(lines[0]))
+    // A proxy's "200 Connection established" is not the server's response.
+    .filter((lines) => !/^HTTP\/\S+\s+200\s+Connection established/i.test(lines[0]));
   if (!blocks.length) return null;
   let last = blocks[blocks.length - 1];
   // A trailing interim response (1xx) is never final; prefer the last non-1xx.
@@ -71,20 +81,33 @@ function charsetOf(contentType) {
   return m ? m[1].toLowerCase() : 'utf-8';
 }
 
-/** Decode body text, or return null if it should be treated as binary. */
-export function decodeBody(body, contentType) {
+/**
+ * Decode body text, or return null if it should be treated as binary.
+ * `truncated`: the buffer is a prefix of the body, so its last character may
+ * be cut; it is dropped rather than counted as invalid.
+ */
+export function decodeBody(body, contentType, truncated = false) {
   if (body.length === 0) return '';
-  const type = contentType ?? '';
-  if (BINARY_TYPE.test(type) && !/svg/i.test(type)) return null;
+  const type = mediaTypeOf(contentType);
+  if (BINARY_TYPE.test(type) && !TEXTUAL_TYPE.test(type)) return null; // svg+xml is text
   if (!TEXTUAL_TYPE.test(type) && body.subarray(0, 8192).includes(0)) return null;
-  let decoder;
+  let charset = charsetOf(contentType);
   try {
-    decoder = new TextDecoder(charsetOf(type), { fatal: true });
+    new TextDecoder(charset);
   } catch {
-    decoder = new TextDecoder('utf-8', { fatal: true });
+    charset = 'utf-8';
+  }
+  let bytes = body;
+  if (truncated && charset === 'utf-8') {
+    let end = body.length;
+    // Back up to the start of the last (possibly incomplete) character.
+    let k = end - 1;
+    while (k > 0 && end - k < 4 && (body[k] & 0xc0) === 0x80) k--;
+    if (body[k] >= 0xc0) end = k;
+    bytes = body.subarray(0, end);
   }
   try {
-    return decoder.decode(body);
+    return new TextDecoder(charset, { fatal: !truncated || charset === 'utf-8' }).decode(bytes);
   } catch {
     return null;
   }
@@ -99,43 +122,54 @@ export function extensionFor(contentType, isText) {
  * @param {object} o
  * @param {string} o.method
  * @param {string} o.url
- * @param {object} o.result     from runCurl
+ * @param {object} o.result     from runCurl (body may be a prefix of bodySize bytes)
  * @param {string[]} o.notes    lines for the comment header
  * @param {Date} o.now
  * @param {number} o.maxDisplayBytes
- * @param {(body: Buffer, ext: string) => string} o.saveBody  returns the saved path
+ * @param {(ext: string) => Promise<string|null>} o.saveBody  saves the full body; returns its path
  */
-export function renderResponse({ method, url, result, notes, now, maxDisplayBytes, saveBody }) {
+export async function renderResponse({ method, url, result, notes, now, maxDisplayBytes, saveBody }) {
   const { meta } = result;
+  const size = result.bodySize ?? result.body.length;
   const block = finalHeaderBlock(result.headersText);
   const lines = [];
   const status = block ? block.statusLine.replace(/^HTTP\/\S+\s+/, '') : `${meta?.httpCode ?? '?'}`;
   const ms = meta ? meta.timeMs : Math.round(result.wallMs);
-  lines.push(commentLine(`${method} ${url} → ${status} · ${ms} ms · ${formatBytes(result.body.length)} · ${timestamp(now)}`));
+  lines.push(commentLine(`${method} ${url} → ${status} · ${ms} ms · ${formatBytes(size)} · ${timestamp(now)}`));
   if (meta?.redirects) {
     lines.push(commentLine(`followed ${meta.redirects} redirect${meta.redirects === 1 ? '' : 's'} to ${meta.urlEffective}`));
   }
   if (block?.dropped) lines.push(commentLine(`${block.dropped} malformed header line(s) not shown`));
 
   const contentType = meta?.contentType || headerValue(block?.headers ?? [], 'content-type') || '';
-  let text = decodeBody(result.body, contentType);
+  const truncated = size > maxDisplayBytes;
+  const shown = truncated ? result.body.subarray(0, maxDisplayBytes + 3) : result.body;
+  let text = decodeBody(truncated ? shown.subarray(0, maxDisplayBytes) : shown, contentType, truncated);
   let bodyText;
   if (text === null) {
-    const saved = saveBody(result.body, extensionFor(contentType, false));
-    bodyText = `[binary body: ${result.body.length.toLocaleString('en-US')} bytes${contentType ? `, ${contentType}` : ''}; saved to ${saved}]`;
+    const saved = await saveBody(extensionFor(contentType, false));
+    const where = saved ? `saved to ${saved}` : 'not saved';
+    bodyText = `[binary body: ${size.toLocaleString('en-US')} bytes${contentType ? `, ${contentType}` : ''}; ${where}]`;
   } else {
-    if (Buffer.byteLength(text) > maxDisplayBytes) {
-      const saved = saveBody(result.body, extensionFor(contentType, true));
-      notes = [...notes, `body is ${formatBytes(result.body.length)}; showing the first ${formatBytes(maxDisplayBytes)}, full body saved to ${saved}`];
-      text = truncateUtf8(text, maxDisplayBytes);
-    } else if (/json/i.test(contentType) || /^\s*[[{]/.test(text)) {
-      text = prettyJson(text) ?? text;
+    if (truncated) {
+      const saved = await saveBody(extensionFor(contentType, true));
+      notes = [...notes, `body is ${formatBytes(size)}; showing the first ${formatBytes(maxDisplayBytes)}${saved ? `, full body saved to ${saved}` : ''}`];
+    } else if (/json/i.test(mediaTypeOf(contentType)) || /^\s*[[{]/.test(text)) {
+      // Re-indenting can multiply the size of deeply nested JSON; past the
+      // display limit it is shown as it came.
+      text = prettyJson(text, '  ', maxDisplayBytes) ?? text;
     }
-    bodyText = text.trimEnd();
+    // Display only: a lone CR would not parse as part of a line.
+    bodyText = text.replace(/\r\n?/g, '\n').trimEnd();
   }
   for (const note of notes) lines.push(commentLine(`note: ${note}`));
 
-  lines.push(block ? block.statusLine : `HTTP/1.1 ${meta?.httpCode ?? 0}`);
+  if (block && STATUS_LINE.test(block.statusLine)) {
+    lines.push(block.statusLine);
+  } else {
+    if (block) lines.push(commentLine(`status line as received: ${block.statusLine}`));
+    lines.push(`HTTP/1.1 ${String(meta?.httpCode ?? 0).padStart(3, '0')}`);
+  }
   if (block) lines.push(...block.headers);
   if (bodyText) {
     lines.push('');
@@ -161,11 +195,4 @@ function headerValue(headers, name) {
     if (line.slice(0, at).trim().toLowerCase() === lower) return line.slice(at + 1).trim();
   }
   return '';
-}
-
-function truncateUtf8(text, maxBytes) {
-  const buf = Buffer.from(text);
-  let end = Math.min(maxBytes, buf.length);
-  while (end > 0 && (buf[end] & 0xc0) === 0x80) end--; // don't cut a character in half
-  return buf.subarray(0, end).toString('utf8');
 }

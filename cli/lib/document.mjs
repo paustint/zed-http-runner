@@ -11,25 +11,28 @@ export const METHODS = [
   'LOCK', 'UNLOCK', 'REPORT', 'SEARCH', 'PURGE',
 ];
 
+// A URL: no blanks, except inside {{…}} (e.g. {{$randomInt 1 100}}).
+const URL = String.raw`(?:\{\{[^}\r\n]*\}\}|[^\s{]|\{)+`;
+
 const RE = {
   blank: /^[ \t]*$/,
   separator: /^[ \t]*###/,
   comment: /^[ \t]*(#|\/\/)/,
   variable: /^[ \t]*@([A-Za-z_][A-Za-z0-9_.-]*)[ \t]*=(.*)$/,
   curl: /^[ \t]*curl([ \t]|\\\r?$)/,
-  requestLine: new RegExp(`^[ \\t]*(${METHODS.join('|')})[ \\t]+(\\S+)(?:[ \\t]+(HTTP\\/[0-9](?:\\.[0-9])?))?[ \\t]*$`),
+  requestLine: new RegExp(`^[ \\t]*(${METHODS.join('|')})[ \\t]+(${URL})(?:[ \\t]+(HTTP\\/[0-9](?:\\.[0-9])?))?[ \\t]*$`),
   methodStart: new RegExp(`^[ \\t]*(${METHODS.join('|')})[ \\t]`),
-  bareUrl: /^[ \t]*(https?:\/\/\S*)[ \t]*$/,
+  bareUrl: new RegExp(`^[ \\t]*(https?:\\/\\/${URL.replace('+', '*')})[ \\t]*$`),
   bareUrlStart: /^[ \t]*https?:\/\//,
   header: /^[ \t]*([A-Za-z0-9!$%&'*+.^_`|~-]+)[ \t]*:[ \t]*(.*?)[ \t]*$/,
   headerNameStart: /^[ \t]*[A-Za-z0-9!$%&'*+.^_`|~-]/,
-  status: /^[ \t]*HTTP\/[0-9](\.[0-9])?[ \t]+[1-5][0-9][0-9]/,
+  status: /^[ \t]*HTTP\/[0-9](\.[0-9])?[ \t]+[0-9]{3}/,
 };
 
 /**
- * True if a line would start a new block at the top level of a file. Such a
- * line also ends a request body (the grammar lexes it as the new block), so
- * requests can be separated by comments alone, not only by `###`.
+ * True if a line would start a new block at the top level of a file. On the
+ * line right after a request's blank line, such a line means "no body"; a
+ * body that has started runs on to the next `###`.
  */
 function startsBlock(line) {
   return (
@@ -185,16 +188,18 @@ function parseRequest(lines, start) {
       n++;
       continue;
     }
+    // Checked before headers: "https://x" would otherwise read as a header
+    // named "https" (the grammar's tokens for these outrank a header name).
+    if (startsBlock(line)) {
+      // The next block starts on the very next line.
+      return finish(null);
+    }
     const h = RE.header.exec(line);
     if (h) {
       headers.push([h[1], h[2]]);
       lastContent = n;
       n++;
       continue;
-    }
-    if (RE.curl.test(line) || RE.methodStart.test(line) || RE.bareUrlStart.test(line) || /^[ \t]*@/.test(line)) {
-      // The next request starts on the very next line.
-      return finish(null);
     }
     if (!RE.headerNameStart.test(line)) {
       // A line that cannot be a header ({, [, <, …) starts the body directly.
@@ -214,7 +219,7 @@ function parseRequest(lines, start) {
   function readBody(from) {
     let end = from;
     let lastNonBlank = from;
-    while (end < lines.length && !startsBlock(lines[end])) {
+    while (end < lines.length && !RE.separator.test(lines[end])) {
       if (!RE.blank.test(lines[end])) lastNonBlank = end;
       end++;
     }
@@ -280,6 +285,7 @@ export function requestAtRow(parsed, row) {
 
 // ------------------------------------------------------------------ variables
 
+const MAX_VALUE_LENGTH = 1024 * 1024;
 const VARIABLE_REF = /\{\{[ \t]*([^{}\r\n]*?)[ \t]*\}\}/g;
 
 /**
@@ -334,6 +340,11 @@ export function makeSubstituter(variables, { now = () => new Date(), random = Ma
       resolving.add(expr);
       const value = substitute(variables.get(expr), depth + 1);
       resolving.delete(expr);
+      // Variables that expand each other can grow exponentially; stop early.
+      if (value.length > MAX_VALUE_LENGTH) {
+        unresolved.add(expr);
+        return whole;
+      }
       return value;
     });
 

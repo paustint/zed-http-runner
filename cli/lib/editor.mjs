@@ -38,6 +38,8 @@ export function which(name, env) {
 export function resolveEditor(env, home) {
   const configured = (env.ZED_HTTP_EDITOR ?? '').trim();
   if (configured) {
+    // A path with spaces ("/Applications/Zed Preview.app/…/cli") as a whole.
+    if (executable(configured)) return { command: configured, args: [] };
     const [command, ...args] = configured.split(/\s+/);
     return { command: which(command, env) ?? command, args };
   }

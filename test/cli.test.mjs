@@ -46,7 +46,7 @@ function send(request, { env = {}, args = [], input } = {}) {
     if (input !== undefined) child.stdin.end(input);
     else child.stdin.end();
     child.on('close', (code) => {
-      const file = join(fullEnv.ZED_HTTP_RESPONSE_DIR, 'response.http');
+      const file = join(fullEnv.ZED_HTTP_RESPONSE_DIR, 'response.http-response');
       const doc = existsSync(file) ? readFileSync(file, 'utf8') : null;
       resolve({ code, stdout, stderr, doc, dir, file, outDir: fullEnv.ZED_HTTP_RESPONSE_DIR });
     });
@@ -265,7 +265,7 @@ describe('responses', () => {
     const again = await send(`GET ${base}/status/500`, { env: { ZED_HTTP_RESPONSE_DIR: r.outDir } });
     assert.equal(again.file, r.file);
     assert.match(readFileSync(r.file, 'utf8'), / 500 /);
-    assert.deepEqual(readdirSync(r.outDir).sort(), ['response.http']);
+    assert.deepEqual(readdirSync(r.outDir).sort(), ['response.http-response']);
   });
 });
 
@@ -377,7 +377,7 @@ describe('shell safety: nothing but curl ever runs', () => {
 
   it('variable values are never shell-interpreted', async () => {
     const m = marker();
-    const r = await send(`curl '{{base}}/echo' -H 'X-V: {{evil}}'`, {
+    const r = await send(undefined, {
       env: { ZED_SELECTED_TEXT: `@base = ${base}\n@evil = $(touch ${m}); \`id\`\ncurl '{{base}}/echo' -H 'X-V: {{evil}}'` },
     });
     assert.ok(!existsSync(m));
@@ -409,12 +409,17 @@ describe('where the request comes from', () => {
   });
 
   it('variables work in curl commands too', async () => {
-    const r = await send(`curl '{{base}}/echo' -H 'X-Id: {{$guid}}'`, { env: { ZED_SELECTED_TEXT: `@base = ${base}\ncurl '{{base}}/echo' -H 'X-Id: {{$guid}}'` } });
+    const r = await send(undefined, { env: { ZED_SELECTED_TEXT: `@base = ${base}\ncurl '{{base}}/echo' -H 'X-Id: {{$guid}}'` } });
     assert.match(echoed(r.doc).headers['x-id'], /^[0-9a-f-]{36}$/);
   });
 
-  it('a selection with a request wins over the clicked request', async () => {
-    const r = await send(`GET ${base}/echo?from=click`, { env: { ZED_SELECTED_TEXT: `GET ${base}/echo?from=selection\n\n###\nGET ${base}/echo?from=second` } });
+  it('the clicked request wins over a selection', async () => {
+    const r = await send(`GET ${base}/echo?from=click`, { env: { ZED_SELECTED_TEXT: `GET ${base}/echo?from=selection` } });
+    assert.equal(echoed(r.doc).query.from, 'click');
+  });
+
+  it('without a clicked request the selection is sent (first of several)', async () => {
+    const r = await send(undefined, { env: { ZED_SELECTED_TEXT: `GET ${base}/echo?from=selection\n\n###\nGET ${base}/echo?from=second` } });
     assert.equal(echoed(r.doc).query.from, 'selection');
     assert.match(r.doc, /note: the selection contains 2 requests; sent the first/);
   });
@@ -479,5 +484,57 @@ describe('opening the response in the editor', () => {
     assert.equal(missing.code, 1);
     assert.ok(missing.doc.startsWith('# GET'), 'the response is still written');
     assert.match(missing.stderr, /could not run \/nonexistent\/zed/);
+  });
+});
+
+describe('review regressions', () => {
+  it('plain bodies without a Content-Type are sent without one', async () => {
+    const e = echoed((await send(`POST ${base}/echo\n\nplain text`)).doc);
+    assert.equal(e.headers['content-type'], undefined);
+    assert.equal(e.body, 'plain text');
+  });
+
+  it('a plain POST becomes a GET after 303, like a browser', async () => {
+    const r = await send(`POST ${base}/see-other\nContent-Type: text/plain\n\nx`);
+    const e = echoed(r.doc);
+    assert.equal(e.method, 'GET');
+    assert.equal(e.query.after, '303');
+  });
+
+  it('-I with -X POST shows no body', async () => {
+    const r = await send(`curl -I -X POST ${base}/echo`);
+    assert.equal(r.code, 0, r.doc);
+    assert.ok(!r.doc.includes('\n\n'), r.doc);
+  });
+
+  it('a password prompt never blocks: curl has no terminal', async () => {
+    const started = Date.now();
+    const r = await send(`curl -u alice ${base}/echo`);
+    assert.ok(Date.now() - started < 10000);
+    assert.equal(r.code, 0, r.doc);
+    assert.match(echoed(r.doc).headers.authorization, /^Basic /);
+  });
+
+  it('plain requests refuse @ URLs too', async () => {
+    for (const req of ['GET @/etc/hostname', '@u = @/etc/hostname\nGET {{u}}']) {
+      const r = await send(undefined, { env: { ZED_SELECTED_TEXT: req } });
+      assert.equal(r.code, 2, r.doc);
+      assert.match(r.doc, /starts with "@"/);
+    }
+  });
+
+  it('--print writes no files, even for binary bodies', async () => {
+    const r = await send(undefined, { args: ['--print', '--text', `GET ${base}/png`] });
+    assert.equal(r.code, 0);
+    assert.match(r.stdout, /\[binary body: \d+ bytes, image\/png; not saved\]/);
+    assert.ok(!existsSync(r.outDir));
+  });
+
+  it('exponential variable chains stop instead of exhausting memory', async () => {
+    let vars = '@v0 = xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n';
+    for (let k = 1; k <= 30; k++) vars += `@v${k} = {{v${k - 1}}}{{v${k - 1}}}\n`;
+    const r = await send(undefined, { env: { ZED_SELECTED_TEXT: `${vars}GET ${base}/echo?x={{v30}}` } });
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.doc, /note: unresolved variables left as written: .*\{\{v/);
   });
 });

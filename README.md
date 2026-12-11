@@ -41,7 +41,8 @@ Then in Zed:
    curl options and the `###` separator titles are coloured, and the JSON body
    is highlighted as JSON.
 3. **Click the ▶ in the gutter next to `GET {{base}}/echo?hello=world`.**
-   Expect: within about a second a `response.http` tab opens, starting
+   Expect: within about a second a `response.http-response` tab opens (its
+   language shows as **HTTP Response**), starting
    `# GET http://127.0.0.1:8787/echo?hello=world → 200 OK · N ms · …`, then
    `HTTP/1.1 200 OK`, the headers, a blank line and an indented JSON body. The
    terminal panel should *not* pop open.
@@ -65,10 +66,11 @@ fails:
 | 2 | Opening the response tab: `zed <file>` from inside Zed's task terminal opens the file in the current window, reuses the tab when it is already open, and reloads it after the file changes on disk. Which pane it opens in, and whether it steals focus, is unknown. | If it opens a new window, set `export ZED_HTTP_EDITOR="zed --existing"` (or `--add`) in your shell profile. If it keeps stealing focus, drag the response tab into a split once and set `ZED_HTTP_OPEN=never`: the file is still rewritten, and Zed reloads the open tab. |
 | 3 | The gutter ▶ appears and runs the extension's task (`languages/http-request/tasks.json`). The source says Zed loads `tasks.json` from an extension's language directory and offers it for runnables with a matching tag. | Use the command palette: `task: spawn` → "HTTP: send request" with the cursor inside a request. If the task is missing there too, copy the task from `languages/http-request/tasks.json` into `~/.config/zed/tasks.json` (keep `"tags": ["http-request"]`). Check that `"gutter": {"runnables": true}` is not turned off in your settings. |
 | 4 | The task finds the launcher. Zed runs the command through your login shell; the command is `"$HOME/.local/bin/zed-http" send`, so PATH does not matter. | Open the terminal panel. The task's tab shows the error. Run `~/.local/bin/zed-http doctor` there. |
-| 5 | Terminal behaviour: `"reveal": "never"` keeps the terminal hidden; `"hide": "on_success"` closes the task's tab after a success. On a failure the tab stays in the terminal panel without popping up, but the error document opens in the editor instead. | If you would rather see the terminal on every run, override the task in `~/.config/zed/tasks.json` with `"reveal": "no_focus"`. |
+| 5 | Terminal behaviour: `"reveal": "never"` keeps the terminal hidden; `"hide": "on_success"` closes the task's tab after a success. On a failure the tab stays in the terminal panel without popping up, but the error document opens in the editor instead. | If you would rather see the terminal on every run, override the task in `~/.config/zed/tasks.json` with `"reveal": "no_focus"`. Failures that happen before any document can be written (node missing, so the launcher exits 127; no `zed` command found) only show in that hidden terminal tab: open the terminal panel. |
 | 6 | Theme colours: the capture names are standard (`@keyword`, `@link_uri`, `@property`, `@string`, `@attribute`, `@title`, ...). JSON, HTML and XML bodies are injected; HTML and XML only highlight if those Zed extensions are installed. | Cosmetic. Edit `languages/http-request/highlights.scm` and reinstall. |
 | 7 | `"save": "current"` saves the file before sending, so `@variables` read from disk are current. | Harmless if it does nothing; variables then come from the last save. |
-| 8 | The global "HTTP: send selection" task is offered only while text is selected (it references `$ZED_SELECTED_TEXT`, and Zed hides tasks whose variables are missing). | Run it from `task: spawn` anyway. Without a selection the CLI writes a "no request found" document. |
+| 8 | The global "HTTP: send selection" task gets the selection as `$ZED_SELECTED_TEXT` (Zed exports it for every task). It is listed in every buffer; with nothing selected it writes a "no request found" document. | Check `zed: open log`; run `~/.local/bin/zed-http doctor` in Zed's terminal. |
+| 9 | Zed picks the "HTTP Response" language for the `.http-response` file (a second language in this extension, same grammar, no ▶). | Select the language by hand once; the highlighting is the same. |
 
 Known from Zed's source, not a guess: **an unsaved (untitled) buffer never
 shows gutter run buttons.** `Editor::refresh_runnables` returns early for
@@ -89,7 +91,8 @@ saved scratch file (for example `~/scratch.http`) open.
   - `###` separators (with an optional title), `#` and `//` comments, and file
     variables `@name = value` used as `{{name}}`.
 - **One ▶ per request** in the gutter. The response goes to a single file,
-  `~/Library/Caches/zed-http/response.http` on macOS, which opens as a tab:
+  `~/Library/Caches/zed-http/response.http-response` on macOS, which opens as
+  a tab:
 
   ```
   # POST http://127.0.0.1:8787/echo → 200 OK · 4 ms · 261 B · 2026-12-10 21:03:04
@@ -151,14 +154,17 @@ To uninstall: remove the extension in Zed, then delete
   request, like the gutter button).
 - **Unsaved buffer:** select the request (or all of it), then `task: spawn` →
   "HTTP: send selection" (installed by `setup.sh --global-task`).
-- **Where the request comes from**, first match wins: the selection (if it
-  contains a request) → the request whose ▶ was clicked → the request at the
-  cursor row in the saved file. A selection holding several requests sends the
-  first one and says so.
-- **Separating requests:** `###` lines, as in REST Client. A comment, a
-  `METHOD URL` line, a `curl` line or an `@var` line also ends the previous
-  request, so pasted curls can simply follow each other. A plain request's
-  body runs until the next such line.
+- **Where the request comes from**, first match wins: the request whose ▶
+  was clicked (or, from `task: spawn`, the one holding the cursor) → the
+  selection (unsaved buffers) → the request at the cursor row in the saved
+  file. A selection holding several requests sends the first one and says so.
+- **Separating requests:** curl commands end at the end of the command, so
+  pasted curls can simply follow each other, with or without comments
+  between them. A plain request without a body ends at its blank line, or
+  at the next comment, request, `curl` or `@var` line. A plain request's
+  **body runs to the next `###` line** (or the end of the file), as in REST
+  Client, so put `###` after a request with a body. A body can then contain
+  anything: `// comments`, `# yaml`, `DELETE FROM …`, URLs.
 - **Variables:** `@host = localhost:8080` anywhere in the file, used as
   `{{host}}` in URLs, headers, bodies and curl arguments. Variables can refer
   to each other. Also supported: `{{$guid}}`, `{{$uuid}}`, `{{$timestamp}}`,
@@ -177,7 +183,7 @@ Put these in your shell profile. Zed tasks run in a login shell.
 |---|---|---|
 | `ZED_HTTP_EDITOR` | `zed`, `zeditor`, ... found on PATH, then `/usr/local/bin/zed`, `/Applications/Zed.app/Contents/MacOS/cli` | Command that opens a file in Zed; may include flags, e.g. `zed --existing` |
 | `ZED_HTTP_OPEN` | `always` | `never`: only rewrite the response file (Zed reloads an open tab) |
-| `ZED_HTTP_RESPONSE_DIR` | `~/Library/Caches/zed-http` (macOS), `$XDG_CACHE_HOME/zed-http` | Where `response.http` and saved bodies go |
+| `ZED_HTTP_RESPONSE_DIR` | `~/Library/Caches/zed-http` (macOS), `$XDG_CACHE_HOME/zed-http` | Where `response.http-response` and saved bodies go |
 | `ZED_HTTP_TIMEOUT` | `120` | Seconds before a request is abandoned (a curl `-m` wins) |
 | `ZED_HTTP_MAX_DISPLAY_BYTES` | `2097152` | Body bytes shown in the tab |
 | `ZED_HTTP_ALLOW_FILE_READS` | unset | `1` lets curl read local files (`-d @file`, `-F f=@file`, `-T`, `-b file`, `-H @file`) |
@@ -201,15 +207,30 @@ shell):
   the paste.
 - curl options are checked against an allow-list
   ([`cli/lib/curl.mjs`](cli/lib/curl.mjs)). Output options (`-o`, `-O`, `-D`,
-  `-w`, `-i`, `-v`, ...) are dropped with a note, because the response is shown
-  in the editor. Options that write files (`-c`, `--libcurl`, `--trace`, ...),
-  read a config (`-K`), read `~/.netrc`, use `--variable`, talk to a local
-  socket (`--unix-socket`, which could reach the Docker daemon), or add more
-  transfers (`--next`, `-Z`) are refused. Unknown options are refused rather
-  than guessed at. Reading local files into the request is refused unless
-  `ZED_HTTP_ALLOW_FILE_READS=1`.
-- curl runs with `-q` (ignore `~/.curlrc`), `--globoff`, and
-  `--proto =http,https --proto-redir =http,https`.
+  `-w`, `-i`, `-v`, ...) are dropped with a note, because the response is
+  shown in the editor. Options that are refused:
+  - writing files: `-c`, `--libcurl`, `--trace`, ...;
+  - reading a config: `-K`; reading `~/.netrc`;
+  - `--variable`;
+  - talking to a local socket: `--unix-socket`, which could reach the Docker
+    daemon;
+  - sending your system credentials or running helpers: `--ntlm`,
+    `--negotiate`, `--ntlm-wb`, `--delegation`;
+  - extra lookups: `--doh-url`;
+  - more transfers: `--next`, `-Z`.
+
+  Unknown options are refused rather than guessed at. Anything that reads a
+  local file is refused unless `ZED_HTTP_ALLOW_FILE_READS=1`: `-d @file`,
+  `-F name=@file`, `-F 'x;headers=<file'`, `-T`, `-b file`, `-H @file`, client
+  certificates and keys (`-E`, `--key`), CA files (`--cacert`), and `-z file`.
+  URLs starting with `@` are refused, because newer curl reads `--url @file`
+  from a file.
+- curl runs with `-q` (ignore `~/.curlrc`), `--globoff`,
+  `--proto =http,https --proto-redir =http,https`, and without a controlling
+  terminal, so it can never stop at an invisible password prompt
+  (`-u user` without a password sends an empty one).
+- The response file has its own language ("HTTP Response") with no runnables
+  query, so nothing a server sends can become a ▶ button.
 - `{{variables}}` are substituted into the already-split words, so a variable
   value can never become shell syntax.
 - Request text reaches the CLI through an environment variable, never through
@@ -231,24 +252,33 @@ shell):
   request, including unsaved edits, without reading the file. The file
   (`$ZED_FILE`) is only read for `@variables`. The task saves first
   (`"save": "current"`), so those are current.
-- **One grammar for requests, curl, and responses.** Highlighting the response
-  tab with the same grammar keeps one extension and one language. A response
-  document is always the last thing in a file, so its body may contain
-  anything (even `###`). It never produces ▶ buttons.
+- **One grammar for requests, curl, and responses; two languages.** The
+  response tab uses the same grammar and highlighting, but as a separate
+  language ("HTTP Response", `.http-response`) that ships no
+  `runnables.scm` and no task. A response is written by a server, and a
+  hostile one must not be able to put ▶ buttons in front of you. In the
+  grammar a response is always the last thing in a file, so its body may
+  contain anything (even `###`). Its status line is one token
+  (`HTTP/x NNN`, any three digits), so a body line that merely starts with
+  `HTTP/1.1` never starts a response.
 - **No external scanner.** The grammar is line oriented. Newlines are attached
   to the line they end (the parser prefers to shift them), and tree-sitter's
-  lexical precedence picks between "body text" and "start of a new block".
-  That precedence is also why a comment or request line ends a body (see
-  "Use"). `test/consistency.test.mjs` checks that the CLI's own parser
+  lexical precedence picks between "body text" and "start of a new block":
+  the first body line has the lowest precedence (so a comment there means
+  "no body"), later body lines outrank everything except `###`.
+  `test/consistency.test.mjs` checks that the CLI's own parser
   (`cli/lib/document.mjs`) splits documents exactly like the grammar, on the
-  samples, every corpus case, and 300 generated documents.
+  samples, every corpus case, and 1000 generated documents.
 - **curl does the HTTP, for curl commands and plain requests alike.** Pasted
   commands behave exactly as in a terminal. Plain requests become a curl
   argument list (`--request`, `--url`, `--header`, `--data-binary @-` with the
-  body on stdin). curl is on every Mac, so the only other runtime is Node.
+  body on stdin). A POST with a body leaves the method to curl, so a 303
+  redirect turns it into a GET as in a browser; a body without a
+  `Content-Type` header is sent without one (curl would otherwise add a form
+  content type). curl is on every Mac, so the only other runtime is Node.
   Node's own HTTP client would differ from curl in many small ways (HTTP/2,
   proxies, TLS, cookies).
-- **A stable response path** (`response.http` in a cache directory, rewritten
+- **A stable response path** (`response.http-response` in a cache directory, rewritten
   atomically, mode 0600) so repeated sends reuse one tab instead of littering.
   Timing, size and status are in the first line. Notes (dropped options,
   unresolved variables, redirects, truncation) are `#` comment lines above the
@@ -310,7 +340,7 @@ npm, git, curl, a C compiler, Rust, and cmake; it downloads wasi-sdk 34.
 
 1. `tree-sitter generate --abi 14` reproduces the committed `grammar/src`
    exactly.
-2. `tree-sitter test`: 32 corpus cases (Chrome and Firefox curl output,
+2. `tree-sitter test`: 37 corpus cases (Chrome and Firefox curl output,
    `$'…'`, continuations, operators, plain requests and bodies, separators,
    variables, CRLF, missing final newline, response documents). None
    contains an ERROR node.
@@ -329,13 +359,14 @@ npm, git, curl, a C compiler, Rust, and cmake; it downloads wasi-sdk 34.
    - CLI against a local server: methods, headers (empty and repeated), bodies,
      cookies, redirects, 4xx/5xx, `--fail`, binary, large, gzip, charsets,
      invalid JSON, invalid input, connection refused, timeouts, a missing curl,
-     a missing editor, and 15 injection attempts (each checks that its marker
-     file is never created);
+     a missing editor, 15 injection attempts (each checks that its marker
+     file is never created), and a regression test for every finding of the
+     review passes (see "Reviews");
    - end to end: `setup.sh` into a temporary `$HOME`, the runnable texts taken
      from the `.wasm` grammar, `tasks.json` resolved with Zed's variable rules,
      run through `sh -c` with a stub `zed`, and the response documents parsed
-     again by the grammar;
-   - grammar/CLI consistency on the samples, the corpus inputs, and 300
+     again by the grammar (no ▶ even for a hostile response);
+   - grammar/CLI consistency on the samples, the corpus inputs, and 1000
      generated documents.
 
 Not verified: anything inside the Zed GUI (see the checklist), and macOS
@@ -348,6 +379,7 @@ on Linux.
 extension.toml.in        template; setup.sh writes extension.toml
 grammar/                 tree-sitter grammar (grammar.js), generated src/, corpus tests
 languages/http-request/  config.toml, highlights/injections/runnables/outline queries, tasks.json
+languages/http-response/ the response tab: same grammar and highlighting, no runnables, no task
 cli/                     zed-http (Node, no dependencies)
 setup.sh                 manifest + launcher (+ --global-task)
 scripts/                 verify.sh, build-grammar-wasm.sh, demo-server.mjs, …

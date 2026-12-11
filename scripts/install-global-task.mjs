@@ -2,6 +2,10 @@
 // Adds the "HTTP: send selection" task to Zed's global tasks.json, for
 // unsaved (untitled) buffers, where Zed shows no gutter buttons and the
 // extension's own task is not offered unless the buffer's language is set.
+// The selection reaches zed-http as $ZED_SELECTED_TEXT, which Zed exports
+// for every task. (Referencing it in the task would hide the task when
+// nothing is selected, but would also copy the whole selection into a second
+// environment variable, halving the size that fits.)
 //
 // The file is JSON with comments, so the task is inserted as text before the
 // closing bracket rather than re-serialising (which would drop comments).
@@ -15,8 +19,6 @@ export const LABEL = 'HTTP: send selection';
 export const TASK = {
   label: LABEL,
   command: '"$HOME/.local/bin/zed-http" send',
-  // Referencing the selection makes Zed list the task only when text is selected.
-  env: { ZED_HTTP_SELECTION_PRESENT: '$ZED_SELECTED_TEXT' },
   use_new_terminal: false,
   allow_concurrent_runs: true,
   reveal: 'never',

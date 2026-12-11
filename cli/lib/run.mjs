@@ -1,12 +1,14 @@
 // Runs curl (never through a shell) and collects the final response.
 
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, open, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-// Must not start with '@': curl reads --write-out @file from a file.
+// Must not start with '@': curl reads --write-out @file from a file. Fields
+// are separated by \x1f, which cannot occur in a URL or a header value.
 const MARK = '\n:zed-http:';
+const SEP = '\x1f';
 const WRITE_OUT = `${MARK}${[
   '%{http_code}',
   '%{time_total}',
@@ -15,17 +17,23 @@ const WRITE_OUT = `${MARK}${[
   '%{url_effective}',
   '%{content_type}',
   '%{http_version}',
-].join('\t')}`;
+].join(SEP)}`;
 
 /**
  * @param {object} o
- * @param {string} o.curl         curl executable
- * @param {string[]} o.args       request arguments (validated)
+ * @param {string} o.curl            curl executable
+ * @param {string[]} o.args          request arguments (validated)
  * @param {Buffer|string} [o.stdin]  request body for `--data-binary @-`
- * @param {number} o.timeoutSeconds  default --max-time when args lack one
- * @param {boolean} o.hasMaxTime
+ * @param {number} o.timeoutSeconds  zed-http's default --max-time
+ * @param {number|null} [o.maxTime]  the command's own -m, if any
+ * @param {number} o.readLimit       read at most this many body bytes into memory
+ * @returns {Promise<object>} call `dispose()` when done with `saveBodyTo`
  */
-export async function runCurl({ curl, args, stdin, timeoutSeconds, hasMaxTime }) {
+export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = null, readLimit }) {
+  for (let k = 0; k < args.length - 1; k++) {
+    // Newer curl reads `--url @file` as a list of URLs from a file.
+    if (args[k] === '--url' && args[k + 1].startsWith('@')) throw new Error(`refusing URL ${args[k + 1]}`);
+  }
   const dir = await mkdtemp(join(tmpdir(), 'zed-http-'));
   const headerFile = join(dir, 'headers');
   const bodyFile = join(dir, 'body');
@@ -40,20 +48,18 @@ export async function runCurl({ curl, args, stdin, timeoutSeconds, hasMaxTime })
     '--dump-header', headerFile,
     '--output', bodyFile,
     '--write-out', WRITE_OUT,
-    ...(hasMaxTime ? [] : ['--max-time', String(timeoutSeconds)]),
+    ...(maxTime ? [] : ['--max-time', String(timeoutSeconds)]),
   ];
+  const dispose = () => rm(dir, { recursive: true, force: true });
   try {
     const started = process.hrtime.bigint();
-    const { code, signal, stdout, stderr, spawnError } = await spawnCollect(
-      curl,
-      fullArgs,
-      stdin,
-      // Backstop only; curl's own --max-time normally ends the transfer first.
-      hasMaxTime ? null : (timeoutSeconds + 15) * 1000,
-    );
+    // Backstop only; curl's --max-time normally ends the transfer first.
+    const killAfterMs = ((maxTime ?? timeoutSeconds) + 15) * 1000;
+    const { code, signal, stdout, stderr, spawnError } = await spawnCollect(curl, fullArgs, stdin, killAfterMs);
     const wallMs = Number(process.hrtime.bigint() - started) / 1e6;
     const headersText = await readFile(headerFile, 'utf8').catch(() => '');
-    const body = await readFile(bodyFile).catch(() => Buffer.alloc(0));
+    const bodySize = await stat(bodyFile).then((s) => s.size, () => 0);
+    const body = await readPrefix(bodyFile, Math.min(bodySize, readLimit));
     return {
       exitCode: code,
       signal,
@@ -62,10 +68,26 @@ export async function runCurl({ curl, args, stdin, timeoutSeconds, hasMaxTime })
       meta: parseWriteOut(stdout),
       headersText,
       body,
+      bodySize,
       wallMs,
+      saveBodyTo: (dest) => copyFile(bodyFile, dest),
+      dispose,
     };
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
+}
+
+async function readPrefix(file, length) {
+  if (length <= 0) return Buffer.alloc(0);
+  const handle = await open(file, 'r');
+  try {
+    const buf = Buffer.alloc(length);
+    const { bytesRead } = await handle.read(buf, 0, length, 0);
+    return buf.subarray(0, bytesRead);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await handle.close();
   }
 }
 
@@ -73,7 +95,10 @@ function spawnCollect(command, args, stdin, killAfterMs) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], shell: false, windowsHide: true });
+      // detached: a new session without a controlling terminal, so curl can
+      // never stop to prompt for a password on /dev/tty (the task terminal
+      // is hidden; the prompt would hang invisibly).
+      child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], shell: false, detached: true, windowsHide: true });
     } catch (error) {
       resolve({ code: null, signal: null, stdout: '', stderr: '', spawnError: error });
       return;
@@ -86,9 +111,9 @@ function spawnCollect(command, args, stdin, killAfterMs) {
     child.on('error', (error) => {
       spawnError = error;
     });
-    const timer = killAfterMs === null ? null : setTimeout(() => child.kill('SIGKILL'), killAfterMs);
+    const timer = setTimeout(() => child.kill('SIGKILL'), killAfterMs);
     child.on('close', (code, signal) => {
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
       resolve({
         code,
         signal,
@@ -106,7 +131,7 @@ function spawnCollect(command, args, stdin, killAfterMs) {
 function parseWriteOut(stdout) {
   const at = stdout.lastIndexOf(MARK);
   if (at < 0) return null;
-  const [code, time, size, redirects, url, contentType, httpVersion] = stdout.slice(at + MARK.length).split('\t');
+  const [code, time, size, redirects, url, contentType, httpVersion] = stdout.slice(at + MARK.length).split(SEP);
   return {
     httpCode: Number(code) || 0,
     timeMs: Math.round(Number(time) * 1000),

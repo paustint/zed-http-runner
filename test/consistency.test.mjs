@@ -82,6 +82,13 @@ const PIECES = [
   "curl http://x/i --data-raw '{\n  \"multi\": true\n}'\n",
   "curl http://x/j --data-raw $'it\\'s\\n' # comment\n",
   'GETTING STARTED is not a request\n',
+  // Shapes the first reviews found disagreements in:
+  'GET http://x/k\nhttps://example.com/l\n',
+  'GET http://h/q?n={{$randomInt 1 100}}&u={{ user }}\n',
+  'GET https://{{user}}@h/m#{{frag}}\n',
+  'POST http://x/n\n\n{\n  // c\nDELETE FROM t\n# y\nhttps://z\nHTTP/1.1 uses\ncurl http://x\n@a = b\n}\n',
+  'curl http://x/o ### note\n',
+  "curl http://x/p a$ $\"loc\" \\\n  # comment ends it\n",
 ];
 
 function generated(count, seed = 1) {
@@ -124,8 +131,8 @@ describe('grammar and CLI agree on requests', () => {
     for (const report of grammarView(files)) compare(report);
   });
 
-  it('300 generated documents', () => {
-    const docs = generated(300);
+  it('1000 generated documents', () => {
+    const docs = generated(1000);
     const files = docs.map((doc, k) => {
       const file = join(dir, `gen-${k}.http`);
       writeFileSync(file, doc);
@@ -134,7 +141,7 @@ describe('grammar and CLI agree on requests', () => {
     const reports = grammarView(files);
     const clean = reports.filter((r) => r.errors.length === 0);
     // "GETTING STARTED…" at the top level is an error by design; most docs are clean.
-    assert.ok(clean.length > 100, `only ${clean.length} generated documents parsed cleanly`);
+    assert.ok(clean.length > 300, `only ${clean.length} generated documents parsed cleanly`);
     for (const report of reports) compare(report);
   });
 });

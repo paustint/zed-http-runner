@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { parseCurlArgs } from './curl.mjs';
 import { firstRequest, makeSubstituter, parseDocument, requestAtRow } from './document.mjs';
 import { openInEditor, resolveEditor, which } from './editor.mjs';
-import { renderFailure, renderResponse } from './format.mjs';
+import { finalHeaderBlock, renderFailure, renderResponse } from './format.mjs';
 import { runCurl } from './run.mjs';
 import { scanCommand } from './shell.mjs';
 
@@ -109,15 +109,17 @@ function resolveInput(flags, env) {
     return block;
   };
 
+  // The request whose ▶ was clicked (or that holds the cursor) wins; a
+  // selection is for buffers without runnables (unsaved scratch buffers).
   let block = null;
   let source = null;
-  if (env.ZED_SELECTED_TEXT && env.ZED_SELECTED_TEXT.trim()) {
-    block = fromText(env.ZED_SELECTED_TEXT, 'the selection');
-    source = 'selection';
-  }
-  if (!block && env.ZED_CUSTOM_request && env.ZED_CUSTOM_request.trim()) {
+  if (env.ZED_CUSTOM_request && env.ZED_CUSTOM_request.trim()) {
     block = fromText(env.ZED_CUSTOM_request, 'the request');
     source = 'request';
+  }
+  if (!block && env.ZED_SELECTED_TEXT && env.ZED_SELECTED_TEXT.trim()) {
+    block = fromText(env.ZED_SELECTED_TEXT, 'the selection');
+    source = 'selection';
   }
   if (!block && (flags.text !== undefined || flags.stdin)) {
     block = fromText(flags.stdin ? readStdin() : flags.text, 'the input');
@@ -163,7 +165,8 @@ export function prepareRequest(block, variables, { allowFileReads = false, home 
       url: parsed.url,
       args: parsed.args,
       stdin: undefined,
-      hasMaxTime: parsed.hasMaxTime,
+      maxTime: parsed.maxTime,
+      nobody: parsed.nobody,
       notes: [...parsed.warnings, ...notes],
     };
   }
@@ -171,8 +174,11 @@ export function prepareRequest(block, variables, { allowFileReads = false, home 
   // REST Client style request.
   if (block.problems.length) throw new InputError(['the request was not sent:', ...block.problems]);
   const url = substitute(block.url);
+  if (url.startsWith('@')) throw new InputError([`URL ${JSON.stringify(url.slice(0, 40))} starts with "@"; curl may read it as a file name`]);
   const method = block.method;
-  const args = method === 'HEAD' ? ['--head'] : ['--request', method];
+  // A POST with a body needs no --request: curl infers it, and then turns it
+  // into a GET on a 301/302/303 redirect the way browsers do.
+  const args = method === 'HEAD' ? ['--head'] : method === 'POST' && block.body !== null ? [] : ['--request', method];
   args.push('--url', url, '--location', '--compressed');
   if (block.version === 'HTTP/1.0') args.push('--http1.0');
   else if (block.version === 'HTTP/1.1') args.push('--http1.1');
@@ -186,9 +192,11 @@ export function prepareRequest(block, variables, { allowFileReads = false, home 
   if (block.body !== null) {
     stdin = substitute(block.body);
     args.push('--data-binary', '@-');
+    // Without this curl adds "Content-Type: application/x-www-form-urlencoded".
+    if (!block.headers.some(([name]) => name.toLowerCase() === 'content-type')) args.push('--header', 'Content-Type:');
   }
   if (unresolved.size) notes.push(`unresolved variables left as written: ${[...unresolved].map((v) => `{{${v}}}`).join(', ')}`);
-  return { method, url, args, stdin, hasMaxTime: false, notes };
+  return { method, url, args, stdin, maxTime: null, nobody: method === 'HEAD', notes };
 }
 
 function writeAtomic(path, content) {
@@ -260,7 +268,8 @@ export async function main(argv, env, io = {}) {
   }
 
   const responseDir = defaultResponseDir(env, home);
-  const responseFile = join(responseDir, 'response.http');
+  // Its own extension and language ("HTTP Response"): no ▶ buttons there.
+  const responseFile = join(responseDir, 'response.http-response');
   const maxDisplayBytes = Number(env.ZED_HTTP_MAX_DISPLAY_BYTES) > 0 ? Number(env.ZED_HTTP_MAX_DISPLAY_BYTES) : 2 * 1024 * 1024;
   const timeoutSeconds = Number(env.ZED_HTTP_TIMEOUT) > 0 ? Number(env.ZED_HTTP_TIMEOUT) : 120;
   const allowFileReads = flags.allowFileReads || env.ZED_HTTP_ALLOW_FILE_READS === '1';
@@ -278,48 +287,61 @@ export async function main(argv, env, io = {}) {
       args: request.args,
       stdin: request.stdin,
       timeoutSeconds,
-      hasMaxTime: request.hasMaxTime,
+      maxTime: request.maxTime,
+      readLimit: maxDisplayBytes + 3,
     });
-    if (result.spawnError) {
-      throw new InputError([`could not run curl (${env.ZED_HTTP_CURL || 'curl'}): ${result.spawnError.message}`], request);
-    }
-    // With --head curl copies the headers into --output; a HEAD response has no body.
-    if (request.method === 'HEAD') result.body = Buffer.alloc(0);
-    const gotResponse = /^HTTP\//m.test(result.headersText);
-    if (!gotResponse) {
-      exitCode = 1;
-      document = renderFailure({
-        title: 'request failed',
-        method: request.method,
-        url: request.url,
-        details: [result.stderr || `curl exited with code ${result.exitCode}${result.signal ? ` (${result.signal})` : ''}`, ...request.notes],
-        now: now(),
-      });
-      summary = `request failed: ${result.stderr || `curl exit ${result.exitCode}`}`;
-    } else {
-      const notes = [...inputNotes, ...request.notes];
-      if (result.exitCode === 0 && result.stderr) {
-        notes.push(...result.stderr.split('\n').map((l) => `curl: ${l.replace(/^curl: /, '')}`));
+    try {
+      if (result.spawnError) {
+        throw new InputError([`could not run curl (${env.ZED_HTTP_CURL || 'curl'}): ${result.spawnError.message}`], request);
       }
-      if (result.exitCode !== 0) {
-        notes.unshift(`curl exited with code ${result.exitCode}: ${result.stderr || 'no message'} (the response may be incomplete)`);
-        if (result.exitCode !== 22) exitCode = 1; // 22 is --fail on an HTTP error status
+      // With --head curl copies the headers into --output; there is no body.
+      if (request.nobody) {
+        result.body = Buffer.alloc(0);
+        result.bodySize = 0;
       }
-      mkdirSync(responseDir, { recursive: true, mode: 0o700 });
-      document = renderResponse({
-        method: request.method,
-        url: request.url,
-        result,
-        notes,
-        now: now(),
-        maxDisplayBytes,
-        saveBody: (body, ext) => {
-          const path = join(responseDir, `response-body.${ext}`);
-          writeAtomic(path, body);
-          return path;
-        },
-      });
-      summary = document.split('\n')[0].replace(/^# /, '');
+      const gotResponse = finalHeaderBlock(result.headersText) !== null;
+      if (!gotResponse) {
+        exitCode = 1;
+        document = renderFailure({
+          title: 'request failed',
+          method: request.method,
+          url: request.url,
+          details: [result.stderr || `curl exited with code ${result.exitCode}${result.signal ? ` (${result.signal})` : ''}`, ...request.notes],
+          now: now(),
+        });
+        summary = `request failed: ${result.stderr || `curl exit ${result.exitCode}`}`;
+      } else {
+        const notes = [...inputNotes, ...request.notes];
+        if (result.exitCode === 0 && result.stderr) {
+          notes.push(...result.stderr.split('\n').map((l) => `curl: ${l.replace(/^curl: /, '')}`));
+        }
+        if (result.exitCode !== 0) {
+          notes.unshift(`curl exited with code ${result.exitCode}: ${result.stderr || 'no message'} (the response may be incomplete)`);
+          if (result.exitCode !== 22) exitCode = 1; // 22 is --fail on an HTTP error status
+        }
+        document = await renderResponse({
+          method: request.method,
+          url: request.url,
+          result,
+          notes,
+          now: now(),
+          maxDisplayBytes,
+          // --print writes nothing to disk.
+          saveBody: async (ext) => {
+            if (flags.print) return null;
+            mkdirSync(responseDir, { recursive: true, mode: 0o700 });
+            const path = join(responseDir, `response-body.${ext}`);
+            const tmp = `${path}.${process.pid}.tmp`;
+            await result.saveBodyTo(tmp);
+            chmodSync(tmp, 0o600);
+            renameSync(tmp, path);
+            return path;
+          },
+        });
+        summary = document.split('\n')[0].replace(/^# /, '');
+      }
+    } finally {
+      await result.dispose();
     }
   } catch (error) {
     if (!(error instanceof InputError)) throw error;

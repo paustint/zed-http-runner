@@ -40,6 +40,8 @@ export function scanCommand(src, start = 0, options = {}) {
   };
   const finish = () => {
     if (word !== null) {
+      // Quoted or escaped NULs cannot be passed to curl as an argument.
+      if (word.includes('\0')) errors.push(new ShellError('NUL character in an argument', i));
       words.push(word);
       word = null;
     }
@@ -231,7 +233,11 @@ const SIMPLE_ESCAPES = {
 // points (UTF-8 encoded), like bash in a UTF-8 locale.
 function scanAnsiC(src, i, fail) {
   const bytes = [];
-  const pushText = (text) => bytes.push(...encoder.encode(text));
+  // A loop, not push(...array): one argument per byte overflows the stack
+  // for long bodies.
+  const pushText = (text) => {
+    for (const b of encoder.encode(text)) bytes.push(b);
+  };
   while (i < src.length) {
     const c = src[i];
     if (c === "'") return { value: decodeAnsiBytes(bytes, fail, i), next: i + 1 };
