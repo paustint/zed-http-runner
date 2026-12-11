@@ -479,3 +479,18 @@ curl -H\
     (line_continuation)
     (argument
       (word))))
+
+========================================================================
+curl backslash newline needs an indented next line
+========================================================================
+
+curl\
+  http://x/1
+
+---
+
+(document
+  (curl_command
+    (command_name)
+    (argument
+      (word))))

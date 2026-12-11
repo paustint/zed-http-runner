@@ -545,3 +545,32 @@ Content-Type: application/json
       (header_name)
       (value))
     (body)))
+
+========================================================================
+HTTP/x glued to the URL stays in the URL; a comment may follow the version
+========================================================================
+
+GET http://h/{{p}}HTTP/2/status
+GET http://h/ HTTP/1.1#note
+GET http://h/ HTTP/1.1/x
+
+---
+
+(document
+  (request
+    (request_line
+      (method)
+      (url
+        (variable))))
+  (request
+    (request_line
+      (method)
+      (url)
+      (http_version)
+      (comment)))
+  (request
+    (request_line
+      (method)
+      (url)
+      (http_version)
+      (trailing_text))))

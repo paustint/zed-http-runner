@@ -44,13 +44,16 @@ const PREC = {
   separator: 5,
   // A shell comment inside a curl command (`#` at the start of a word).
   curl_comment: 6,
+  // `HTTP/1.1` after a URL: above `trailing_text` (value), below a piece
+  // glued to the URL (immediate).
+  http_version: 7,
   // A quoted or bare segment glued to the previous one (no blank between)
   // continues the same shell word, even if it starts with `#`.
-  immediate: 7,
+  immediate: 8,
   // Free text after `:` or `=` runs to the end of the line, even when it
   // looks like a URL or a separator; `{{var}}` beats the lone `{` chunk.
   value: 6,
-  variable: 8,
+  variable: 9,
 };
 
 // Characters that end an unquoted shell word.
@@ -182,8 +185,7 @@ module.exports = grammar({
       repeat(choice($._immediate_variable, $._immediate_url_text)),
     )),
 
-    // Above `trailing_text`, the only other token valid after a URL.
-    http_version: _ => token(prec(PREC.variable, /HTTP\/[0-9](\.[0-9])?/)),
+    http_version: _ => token(prec(PREC.http_version, /HTTP\/[0-9](\.[0-9])?/)),
 
     header: $ => seq(
       field('name', $.header_name),
@@ -212,7 +214,7 @@ module.exports = grammar({
     // curl command
 
     curl_command: $ => prec.right(seq(
-      field('command', alias(token(prec(PREC.keyword, /curl([ \t]+|\\\r?\n)/)), $.command_name)),
+      field('command', alias(token(prec(PREC.keyword, /curl([ \t]+|\\\r?\n[ \t]+)/)), $.command_name)),
       repeat(choice(
         field('option', $.option),
         field('argument', $.argument),
