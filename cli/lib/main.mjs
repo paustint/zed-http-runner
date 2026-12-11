@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { parseCurlArgs, parseSize } from './curl.mjs';
 import { firstRequest, makeSubstituter, parseDocument, requestAtRow } from './document.mjs';
 import { openInEditor, resolveEditor, which } from './editor.mjs';
-import { finalHeaderBlock, renderFailure, renderResponse } from './format.mjs';
+import { finalHeaderBlock, formatBytes, renderFailure, renderResponse } from './format.mjs';
 import { runCurl } from './run.mjs';
 import { scanCommand } from './shell.mjs';
 
@@ -346,7 +346,10 @@ export async function main(argv, env, io = {}) {
         if (result.exitCode === 0 && result.stderr) {
           notes.push(...result.stderr.split('\n').map((l) => `curl: ${l.replace(/^curl: /, '')}`));
         }
-        if (result.exitCode !== 0) {
+        if (result.sizeExceeded) {
+          exitCode = 1;
+          notes.unshift(`download stopped at the ${formatBytes(maxFilesizeCap)} limit (ZED_HTTP_MAX_FILESIZE); the body is incomplete`);
+        } else if (result.exitCode !== 0) {
           notes.unshift(`curl exited with code ${result.exitCode}: ${result.stderr || 'no message'} (the response may be incomplete)`);
           if (result.exitCode !== 22) exitCode = 1; // 22 is --fail on an HTTP error status
         }

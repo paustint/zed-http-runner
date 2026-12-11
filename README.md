@@ -230,8 +230,9 @@ shell):
   local file is refused unless `ZED_HTTP_ALLOW_FILE_READS=1`: `-d @file`,
   `-F name=@file`, `-F 'x;headers=<file'`, `-T`, `-b file`, `-H @file`, client
   certificates and keys (`-E`, `--key`), CA files (`--cacert`), and `-z file`.
-  Downloads stop at 1 GB (`ZED_HTTP_MAX_FILESIZE`); a pasted
-  `--max-filesize` can only lower that.
+  Downloads stop at 1 GB (`ZED_HTTP_MAX_FILESIZE`), measured on the decoded
+  body (zed-http watches the file and stops curl), and a pasted
+  `--max-filesize` can only lower that. A pasted `-m` is capped at one hour.
   URLs starting with `@` are refused, because newer curl reads `--url @file`
   from a file.
 - curl runs with `-q` (ignore `~/.curlrc`), `--globoff`,
@@ -365,7 +366,7 @@ npm, git, curl, a C compiler, Rust, and cmake; it downloads wasi-sdk 34.
 
 1. `tree-sitter generate --abi 14` reproduces the committed `grammar/src`
    exactly.
-2. `tree-sitter test`: 44 corpus cases (Chrome and Firefox curl output,
+2. `tree-sitter test`: 45 corpus cases (Chrome and Firefox curl output,
    `$'…'`, continuations, operators, plain requests and bodies, separators,
    variables, CRLF, missing final newline, response documents). None
    contains an ERROR node.
@@ -478,7 +479,14 @@ in `test/`). The main ones:
   - `curl\⏎url` with no indent (one word to a shell);
   - `HTTP/1.1#note`;
   - error objects allocated before the cap;
-  - saved-file extensions chosen from Content-Type parameters.
+  - saved-file extensions chosen from Content-Type parameters;
+  - (second reviewer) the download cap counted compressed bytes: a 93-byte
+    brotli response decoded to 50 MB (now enforced on the decoded file, by
+    zed-http itself);
+  - quadratic header and `{{` scanning (hidden multi-minute hangs);
+  - one curl command split into two ▶ by a mid-word `\⏎`;
+  - an unterminated `{{` in a URL;
+  - pasted `-m` above an hour (now lowered to 3600 s).
 
 ## Layout
 

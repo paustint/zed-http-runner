@@ -114,6 +114,11 @@ const PIECES = [
   'GET http://x/an @v = 1\n',
   'GET http://x/ao ### not a separator\n',
   'GET http://x/' + '{{a}}'.repeat(30) + ' x\n',
+  'curl http://x/ap curl\\\n  http://x/aq\n',
+  "curl http://x/ar -H 'X-A: 1'#\\\nGET http://x/as\n",
+  'GET http://x/{{a}/b\n',
+  'GET http://x/at{{\n',
+  'GET http://x/{a}/b\n',
   'GET http://x/ad\u00a0e\n',
 ];
 

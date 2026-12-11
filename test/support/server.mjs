@@ -9,6 +9,7 @@ export const PNG = Buffer.from(
     '1f15c4890000000d49444154789c63000100000500010d0a2db40000000049454e44ae426082',
   'hex',
 );
+const BOMB = gzipSync(Buffer.alloc(20 * 1024 * 1024));
 export const BIG_JSON = '{"id":12345678901234567890,"price":1.10,"name":"caf\\u00e9","nested":{"list":[1,2,{"x":null}],"empty":{},"none":[]}}';
 
 export function createServer() {
@@ -74,6 +75,11 @@ function route(req, res, body) {
     case 'latin1':
       res.writeHead(200, { 'content-type': 'text/plain; charset=iso-8859-1' });
       return res.end(Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])); // "café\n"
+    case 'bomb': {
+      // A few KB on the wire, 20 MB once decoded.
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-encoding': 'gzip' });
+      return res.end(BOMB);
+    }
     case 'gzip':
       res.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'gzip' });
       return res.end(gzipSync(Buffer.from('{"compressed":true}')));

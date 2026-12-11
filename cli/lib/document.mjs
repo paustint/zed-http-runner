@@ -20,7 +20,8 @@ const RE = {
   // A trailing `# …` / `// …` is a comment on the same line, as in the grammar.
   methodStart: new RegExp(`^[ \\t]*(${METHODS.join('|')})[ \\t]`),
   bareUrlStart: /^[ \t]*https?:\/\//,
-  header: /^[ \t]*([A-Za-z0-9!$%&'*+.^_`|~-]+)[ \t]*:[ \t]*(.*?)[ \t]*$/,
+  // The value is trimmed in code: a lazy `(.*?)[ \t]*$` is quadratic.
+  header: /^[ \t]*([A-Za-z0-9!$%&'*+.^_`|~-]+)[ \t]*:(.*)$/,
   headerNameStart: /^[ \t]*[A-Za-z0-9!$%&'*+.^_`|~-]/,
   status: /^[ \t]*HTTP\/[0-9](\.[0-9])?[ \t]+[0-9]{3}/,
 };
@@ -197,7 +198,7 @@ function parseRequest(lines, start) {
     }
     const h = RE.header.exec(line);
     if (h) {
-      headers.push([h[1], h[2]]);
+      headers.push([h[1], h[2].trim()]);
       lastContent = n;
       n++;
       continue;
@@ -279,11 +280,15 @@ export function scanRequestLine(line) {
   const urlStart = i;
   while (i < line.length && !BLANK.test(line[i])) {
     if (line.startsWith('{{', i)) {
+      // A complete {{…}} is one piece; an unterminated `{{` ends the URL
+      // (the grammar then sees trailing text, so the line has no ▶).
+      // Either way `i` moves past every character searched: linear.
       const close = line.indexOf('}', i + 2);
-      if (close >= 0 && line[close + 1] === '}' && !/[\r\n]/.test(line.slice(i, close))) {
+      if (close >= 0 && line[close + 1] === '}') {
         i = close + 2;
         continue;
       }
+      break;
     }
     i++;
   }

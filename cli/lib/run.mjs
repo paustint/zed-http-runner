@@ -1,7 +1,8 @@
 // Runs curl (never through a shell) and collects the final response.
 
 import { spawn } from 'node:child_process';
-import { rmSync } from 'node:fs';
+import { createReadStream, createWriteStream, rmSync, statSync } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import { copyFile, mkdtemp, open, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -59,8 +60,16 @@ export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = nul
     // Backstop only; curl's --max-time normally ends the transfer first.
     // setTimeout fires at once for delays over 2^31-1 ms; cap it (~24 days).
     const killAfterMs = Math.min(((maxTime ?? timeoutSeconds) + 15) * 1000, 2 ** 31 - 1);
-    const { code, signal, stdout, stderr, spawnError } = await spawnCollect(curl, fullArgs, stdin, killAfterMs, () =>
-      rmSync(dir, { recursive: true, force: true }),
+    // curl's --max-filesize counts bytes on the wire; a compressed response
+    // can decode to far more. Watch what actually lands on disk.
+    const cap = Number(maxFilesize) || Infinity;
+    const { code, signal, stdout, stderr, spawnError, sizeExceeded } = await spawnCollect(
+      curl,
+      fullArgs,
+      stdin,
+      killAfterMs,
+      () => rmSync(dir, { recursive: true, force: true }),
+      { file: bodyFile, maxBytes: cap },
     );
     const wallMs = Number(process.hrtime.bigint() - started) / 1e6;
     const headersText = await readFile(headerFile, 'utf8').catch(() => '');
@@ -74,9 +83,15 @@ export async function runCurl({ curl, args, stdin, timeoutSeconds, maxTime = nul
       meta: parseWriteOut(stdout),
       headersText,
       body,
-      bodySize,
+      bodySize: Math.min(bodySize, cap),
+      // Also when curl finished before the next poll.
+      sizeExceeded: sizeExceeded || bodySize > cap,
       wallMs,
-      saveBodyTo: (dest) => copyFile(bodyFile, dest),
+      // Never copies more than the cap.
+      saveBodyTo: (dest) =>
+        Number.isFinite(cap)
+          ? pipeline(createReadStream(bodyFile, { end: Math.max(0, cap - 1) }), createWriteStream(dest))
+          : copyFile(bodyFile, dest),
       dispose,
     };
   } catch (error) {
@@ -97,7 +112,7 @@ async function readPrefix(file, length) {
   }
 }
 
-function spawnCollect(command, args, stdin, killAfterMs, onAbort) {
+function spawnCollect(command, args, stdin, killAfterMs, onAbort, watch) {
   return new Promise((resolve) => {
     let child;
     try {
@@ -118,6 +133,26 @@ function spawnCollect(command, args, stdin, killAfterMs, onAbort) {
       spawnError = error;
     });
     const timer = setTimeout(() => child.kill('SIGKILL'), killAfterMs);
+    let sizeExceeded = false;
+    const poll =
+      watch && Number.isFinite(watch.maxBytes)
+        ? setInterval(() => {
+            let size = 0;
+            try {
+              size = statSync(watch.file).size;
+            } catch {
+              return; // not created yet
+            }
+            if (size > watch.maxBytes) {
+              sizeExceeded = true;
+              try {
+                process.kill(-child.pid, 'SIGKILL');
+              } catch {
+                child.kill('SIGKILL');
+              }
+            }
+          }, 100)
+        : null;
     // If zed-http itself is stopped (the task is cancelled), take curl down
     // too; it runs in its own process group because of `detached`.
     const onSignal = (sig) => {
@@ -134,7 +169,9 @@ function spawnCollect(command, args, stdin, killAfterMs, onAbort) {
     child.on('close', (code, signal) => {
       for (const sig of signals) process.off(sig, onSignal);
       clearTimeout(timer);
+      if (poll) clearInterval(poll);
       resolve({
+        sizeExceeded,
         code,
         signal,
         stdout: Buffer.concat(out).toString('utf8'),

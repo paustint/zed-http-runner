@@ -267,6 +267,7 @@ describe('curl option checks', () => {
 
   it('review pass 5: --max-filesize can only lower the cap, sizes in plain bytes', () => {
     assert.equal(ok(['--max-filesize', '0', 'http://x']).maxFilesize, null);
+    assert.equal(ok(['-m', '2000000', 'http://x']).maxTime, 3600);
     assert.equal(ok(['--max-filesize', '10k', 'http://x']).maxFilesize, 10240);
     assert.ok(!ok(['--max-filesize', '10k', 'http://x']).args.includes('--max-filesize'));
     assert.equal(parseSize('1G'), 1024 ** 3);
@@ -428,6 +429,17 @@ GET http://x/g
     const kinds = (t) => parseDocument(t).blocks.map((b) => b.kind).join(' ');
     assert.equal(kinds('curl\\\nhttp://x/\n'), 'invalid request');
     assert.equal(kinds('curl\\\n  http://x/\n'), 'curl');
+  });
+
+  it('review pass 5 (2): linear on blank runs and {{ runs; unterminated {{ ends the URL', () => {
+    const started = Date.now();
+    const blanks = parseDocument(`GET http://x/\nX: a${' '.repeat(300000)}b\n`).blocks[0];
+    assert.equal(blanks.headers[0][1].length, 300002);
+    const braces = parseDocument(`GET http://x/${'{{'.repeat(500000)}`).blocks[0];
+    assert.ok(braces.problems.length);
+    assert.ok(Date.now() - started < 2000, `${Date.now() - started} ms`);
+    for (const line of ['GET http://x/{{a}/b', 'GET http://x/a{{']) assert.ok(parseDocument(line).blocks[0].problems.length, line);
+    assert.equal(parseDocument('GET http://x/{a}/b').blocks[0].problems.length, 0);
   });
 
   it('first request in a selection', () => {

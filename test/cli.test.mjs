@@ -620,6 +620,14 @@ describe('review pass 4 regressions', () => {
     assert.ok(Date.now() - started < 15000, `${Date.now() - started} ms`);
   });
 
+  it('the cap also applies to what a compressed response decodes to', async () => {
+    const r = await send(`curl --compressed ${base}/bomb`, { env: { ZED_HTTP_MAX_FILESIZE: '1M' } });
+    assert.equal(r.code, 1, r.doc);
+    assert.match(r.doc, /note: download stopped at the 1\.0 MB limit/);
+    const saved = join(r.outDir, 'response-body.bin');
+    assert.ok(statSync(saved).size <= 1024 * 1024);
+  });
+
   it('a pasted --max-filesize 0 does not lift the cap', async () => {
     const r = await send(`curl --max-filesize 0 ${base}/large?bytes=100000`, { env: { ZED_HTTP_MAX_FILESIZE: '1k' } });
     assert.notEqual(r.code, 0);

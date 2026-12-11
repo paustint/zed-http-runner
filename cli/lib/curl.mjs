@@ -239,7 +239,9 @@ export function parseCurlArgs(words, options = {}) {
           warnings.push(`ignored ${shown} ${truncate(value ?? '', 20)}: not a positive number of seconds`);
           return;
         }
-        maxTime = seconds;
+        // A pasted command cannot keep a hidden curl alive for days.
+        maxTime = Math.min(seconds, MAX_PASTED_MAX_TIME);
+        if (seconds > MAX_PASTED_MAX_TIME) warnings.push(`${shown} ${value} lowered to ${MAX_PASTED_MAX_TIME} seconds`);
         break;
       }
       case 'data':
@@ -369,6 +371,8 @@ export function parseCurlArgs(words, options = {}) {
     followsRedirects,
   };
 }
+
+const MAX_PASTED_MAX_TIME = 3600;
 
 /** "500", "10k", "1.5M", "1G" → bytes (NaN if not a size). */
 export function parseSize(value) {
