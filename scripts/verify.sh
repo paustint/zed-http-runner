@@ -40,6 +40,6 @@ target/release/zed-query-check --wasm target/grammar/http_request.wasm --lang-di
   test/samples/*.http examples/*.http
 
 step "CLI, document model and end-to-end tests"
-node --test --test-concurrency=4 test/
+node --test --test-concurrency=4 "test/*.test.mjs"
 
 step "all checks passed"

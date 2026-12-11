@@ -1,0 +1,140 @@
+// The tree-sitter grammar decides where gutter buttons appear and what text
+// Zed hands to the task; cli/lib/document.mjs decides what the CLI sends for
+// a cursor row or a selection. They must agree. This compares them on every
+// sample, every corpus input and a batch of generated documents.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { firstRequest, parseDocument } from '../cli/lib/document.mjs';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const WASM = join(root, 'target/grammar/http_request.wasm');
+const CHECKER = join(root, 'target/release/zed-query-check');
+const LANG = join(root, 'languages/http-request');
+for (const needed of [WASM, CHECKER]) {
+  if (!existsSync(needed)) throw new Error(`${needed} is missing; run scripts/verify.sh first`);
+}
+
+function grammarView(files) {
+  const out = execFileSync(CHECKER, ['--json', '--allow-errors', '--wasm', WASM, '--lang-dir', LANG, ...files], {
+    encoding: 'utf8',
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  return JSON.parse(out).samples;
+}
+
+function compare(report) {
+  const text = readFileSync(report.file, 'utf8');
+  const parsed = parseDocument(text);
+  const jsRows = parsed.blocks.filter((b) => b.kind === 'request' || b.kind === 'curl').map((b) => b.startLine);
+  const tsRows = report.runnables.map((r) => r.row);
+  if (report.errors.length) return; // only well-formed documents have to agree
+  assert.deepEqual(jsRows, tsRows, `${report.file}: request start rows\n${text}`);
+  for (const r of report.runnables) {
+    const block = parsed.blocks.find((b) => b.startLine === r.row);
+    const captured = firstRequest(parseDocument(r.captures.request));
+    assert.equal(captured.count, 1, `${report.file} row ${r.row}: captured text holds one request`);
+    assert.equal(captured.block.kind, block.kind);
+    if (block.kind === 'request') {
+      for (const key of ['method', 'url', 'version', 'body']) {
+        assert.deepEqual(captured.block[key], block[key], `${report.file} row ${r.row}: ${key}`);
+      }
+      assert.deepEqual(captured.block.headers, block.headers);
+    } else {
+      assert.equal(captured.block.text.trimEnd(), block.text.trimEnd(), `${report.file} row ${r.row}: curl text`);
+    }
+  }
+}
+
+function corpusInputs() {
+  const dir = join(root, 'grammar/test/corpus');
+  const inputs = [];
+  for (const name of readdirSync(dir)) {
+    const text = readFileSync(join(dir, name), 'utf8');
+    const re = /^={3,}\n(.*)\n={3,}\n\n([\s\S]*?)\n---\n/gm;
+    for (let m; (m = re.exec(text)); ) inputs.push({ name: `${name}: ${m[1]}`, input: m[2] });
+  }
+  return inputs;
+}
+
+// Building blocks for generated documents (each ends with a newline).
+const PIECES = [
+  '\n',
+  '# a comment\n',
+  '// another comment\n',
+  '### separator\n',
+  '###\n',
+  '@host = localhost:8080\n',
+  'GET http://{{host}}/a\n',
+  'GET http://x/b HTTP/1.1\nAccept: */*\n',
+  'POST http://x/c\nContent-Type: application/json\n\n{\n  "a": 1\n}\n',
+  'POST http://x/d\nX: 1\n{"direct": true}\n',
+  'PUT http://x/e\n\n\n<xml/>\n\n',
+  'https://example.com/bare\n',
+  'DELETE http://x/f\n# trailing comment\nX-A: b\n',
+  "curl 'http://x/g' -H 'a: b'\n",
+  "curl http://x/h \\\n  -H 'c: d' \\\n  --data-raw '{\"x\": 1}'\n",
+  "curl http://x/i --data-raw '{\n  \"multi\": true\n}'\n",
+  "curl http://x/j --data-raw $'it\\'s\\n' # comment\n",
+  'GETTING STARTED is not a request\n',
+];
+
+function generated(count, seed = 1) {
+  let s = seed;
+  const rand = (n) => {
+    s = (s * 1103515245 + 12345) & 0x7fffffff;
+    return s % n;
+  };
+  const docs = [];
+  for (let k = 0; k < count; k++) {
+    let doc = '';
+    const len = 2 + rand(8);
+    for (let j = 0; j < len; j++) doc += PIECES[rand(PIECES.length)];
+    if (rand(3) === 0) doc = doc.replace(/\n$/, ''); // no newline at end of file
+    docs.push(doc);
+  }
+  return docs;
+}
+
+describe('grammar and CLI agree on requests', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'zed-http-consistency-'));
+
+  it('samples and examples', () => {
+    const files = [
+      ...readdirSync(join(root, 'test/samples')).map((f) => join(root, 'test/samples', f)),
+      join(root, 'examples/try-me.http'),
+    ];
+    for (const report of grammarView(files)) {
+      assert.deepEqual(report.errors, [], report.file);
+      compare(report);
+    }
+  });
+
+  it('every corpus input', () => {
+    const files = corpusInputs().map(({ input }, k) => {
+      const file = join(dir, `corpus-${k}.http`);
+      writeFileSync(file, input);
+      return file;
+    });
+    for (const report of grammarView(files)) compare(report);
+  });
+
+  it('300 generated documents', () => {
+    const docs = generated(300);
+    const files = docs.map((doc, k) => {
+      const file = join(dir, `gen-${k}.http`);
+      writeFileSync(file, doc);
+      return file;
+    });
+    const reports = grammarView(files);
+    const clean = reports.filter((r) => r.errors.length === 0);
+    // "GETTING STARTED…" at the top level is an error by design; most docs are clean.
+    assert.ok(clean.length > 100, `only ${clean.length} generated documents parsed cleanly`);
+    for (const report of reports) compare(report);
+  });
+});

@@ -1,6 +1,7 @@
 // Splits a scratch file into blocks with the same rules as the tree-sitter
 // grammar (grammar/grammar.js), so "the request under the cursor" means the
 // same thing to the CLI as to the editor's highlighting and gutter buttons.
+// test/consistency.test.mjs checks that the two agree.
 
 import { scanCommand } from './shell.mjs';
 
@@ -25,9 +26,14 @@ const RE = {
   status: /^[ \t]*HTTP\/[0-9](\.[0-9])?[ \t]+[1-5][0-9][0-9]/,
 };
 
-/** True if a line would start a new block at the top level of a file. */
+/**
+ * True if a line would start a new block at the top level of a file. Such a
+ * line also ends a request body (the grammar lexes it as the new block), so
+ * requests can be separated by comments alone, not only by `###`.
+ */
 function startsBlock(line) {
   return (
+    RE.status.test(line) ||
     RE.separator.test(line) ||
     RE.comment.test(line) ||
     RE.variable.test(line) ||
@@ -208,7 +214,7 @@ function parseRequest(lines, start) {
   function readBody(from) {
     let end = from;
     let lastNonBlank = from;
-    while (end < lines.length && !RE.separator.test(lines[end])) {
+    while (end < lines.length && !startsBlock(lines[end])) {
       if (!RE.blank.test(lines[end])) lastNonBlank = end;
       end++;
     }

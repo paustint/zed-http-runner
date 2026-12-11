@@ -341,3 +341,39 @@ GET http://x/
     (request_line
       (method)
       (url))))
+
+========================================================================
+A comment or request line ends a body
+========================================================================
+
+POST http://x/a
+Content-Type: text/plain
+
+first line
+  # indented comment ends the body
+GET http://x/b
+
+body of b
+curl http://x/c
+
+---
+
+(document
+  (request
+    (request_line
+      (method)
+      (url))
+    (header
+      (header_name)
+      (value))
+    (body))
+  (comment)
+  (request
+    (request_line
+      (method)
+      (url))
+    (body))
+  (curl_command
+    (command_name)
+    (argument
+      (word))))
