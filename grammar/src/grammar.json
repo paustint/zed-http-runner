@@ -558,8 +558,12 @@
     "_immediate_url_text": {
       "type": "IMMEDIATE_TOKEN",
       "content": {
-        "type": "PATTERN",
-        "value": "[^\\s{]+|\\{"
+        "type": "PREC",
+        "value": 6,
+        "content": {
+          "type": "PATTERN",
+          "value": "[^\\s{]+|\\{"
+        }
       }
     },
     "_bare_url": {
@@ -663,7 +667,7 @@
               "members": [
                 {
                   "type": "SYMBOL",
-                  "name": "_body_line"
+                  "name": "_body_more"
                 },
                 {
                   "type": "SYMBOL",
@@ -680,6 +684,17 @@
       "content": {
         "type": "PREC",
         "value": -1,
+        "content": {
+          "type": "PATTERN",
+          "value": "[^\\r\\n]+"
+        }
+      }
+    },
+    "_body_more": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PREC",
+        "value": 4,
         "content": {
           "type": "PATTERN",
           "value": "[^\\r\\n]+"
@@ -739,7 +754,23 @@
                 },
                 {
                   "type": "SYMBOL",
-                  "name": "comment"
+                  "name": "line_continuation"
+                },
+                {
+                  "type": "ALIAS",
+                  "content": {
+                    "type": "TOKEN",
+                    "content": {
+                      "type": "PREC",
+                      "value": 6,
+                      "content": {
+                        "type": "PATTERN",
+                        "value": "#[^\\r\\n]*"
+                      }
+                    }
+                  },
+                  "named": true,
+                  "value": "comment"
                 }
               ]
             }
@@ -880,6 +911,22 @@
         {
           "type": "SYMBOL",
           "name": "expansion"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "TOKEN",
+            "content": {
+              "type": "PREC",
+              "value": -1,
+              "content": {
+                "type": "STRING",
+                "value": "$"
+              }
+            }
+          },
+          "named": true,
+          "value": "word"
         }
       ]
     },
@@ -940,6 +987,22 @@
           },
           "named": true,
           "value": "expansion"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "IMMEDIATE_TOKEN",
+            "content": {
+              "type": "PREC",
+              "value": -1,
+              "content": {
+                "type": "STRING",
+                "value": "$"
+              }
+            }
+          },
+          "named": true,
+          "value": "word"
         }
       ]
     },
@@ -1344,18 +1407,22 @@
       "members": [
         {
           "type": "FIELD",
-          "name": "version",
-          "content": {
-            "type": "SYMBOL",
-            "name": "http_version"
-          }
-        },
-        {
-          "type": "FIELD",
           "name": "status",
           "content": {
-            "type": "SYMBOL",
-            "name": "status_code"
+            "type": "ALIAS",
+            "content": {
+              "type": "TOKEN",
+              "content": {
+                "type": "PREC",
+                "value": 2,
+                "content": {
+                  "type": "PATTERN",
+                  "value": "HTTP\\/[0-9](\\.[0-9])?[ \\t]+[0-9][0-9][0-9]"
+                }
+              }
+            },
+            "named": true,
+            "value": "status"
           }
         },
         {
@@ -1375,10 +1442,6 @@
           ]
         }
       ]
-    },
-    "status_code": {
-      "type": "PATTERN",
-      "value": "[1-5][0-9][0-9]"
     },
     "reason_phrase": {
       "type": "TOKEN",
@@ -1436,10 +1499,6 @@
     {
       "type": "PATTERN",
       "value": "[ \\t]+"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "line_continuation"
     }
   ],
   "conflicts": [],

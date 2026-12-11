@@ -98,6 +98,10 @@
           "named": true
         },
         {
+          "type": "line_continuation",
+          "named": true
+        },
+        {
           "type": "shell_operator",
           "named": true
         }
@@ -180,6 +184,11 @@
         }
       ]
     }
+  },
+  {
+    "type": "reason_phrase",
+    "named": true,
+    "fields": {}
   },
   {
     "type": "request",
@@ -302,17 +311,7 @@
         "required": true,
         "types": [
           {
-            "type": "status_code",
-            "named": true
-          }
-        ]
-      },
-      "version": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "http_version",
+            "type": "status",
             "named": true
           }
         ]
@@ -448,8 +447,7 @@
   },
   {
     "type": "line_continuation",
-    "named": true,
-    "extra": true
+    "named": true
   },
   {
     "type": "method",
@@ -460,15 +458,11 @@
     "named": true
   },
   {
-    "type": "reason_phrase",
-    "named": true
-  },
-  {
     "type": "shell_operator",
     "named": true
   },
   {
-    "type": "status_code",
+    "type": "status",
     "named": true
   },
   {

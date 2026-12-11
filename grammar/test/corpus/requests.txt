@@ -343,18 +343,25 @@ GET http://x/
       (url))))
 
 ========================================================================
-A comment or request line ends a body
+A body runs to the next separator
 ========================================================================
 
 POST http://x/a
 Content-Type: text/plain
 
 first line
-  # indented comment ends the body
+  # yaml comment
+// jsonc comment
+DELETE FROM users;
+https://example.com/listed
+HTTP/1.1 uses keep-alive
+HTTP/1.1 200 OK
+curl http://x/c
+### next
 GET http://x/b
 
-body of b
-curl http://x/c
+# no body: a comment right after the blank line
+GET http://x/c
 
 ---
 
@@ -367,13 +374,98 @@ curl http://x/c
       (header_name)
       (value))
     (body))
+  (separator
+    (title))
+  (request
+    (request_line
+      (method)
+      (url)))
   (comment)
   (request
     (request_line
       (method)
-      (url))
-    (body))
-  (curl_command
-    (command_name)
-    (argument
-      (word))))
+      (url))))
+
+========================================================================
+URL pieces glued to a variable
+========================================================================
+
+GET {{scheme}}//127.0.0.1/a
+GET https://{{user}}@host/b
+GET http://h/{{page}}#top
+GET {{proxy}}https://h/c
+GET http://h/q?n={{$randomInt 1 100}}
+
+---
+
+(document
+  (request
+    (request_line
+      (method)
+      (url
+        (variable))))
+  (request
+    (request_line
+      (method)
+      (url
+        (variable))))
+  (request
+    (request_line
+      (method)
+      (url
+        (variable))))
+  (request
+    (request_line
+      (method)
+      (url
+        (variable))))
+  (request
+    (request_line
+      (method)
+      (url
+        (variable)))))
+
+========================================================================
+A bare URL right under a request starts a new request
+========================================================================
+
+GET http://x/a
+https://example.com/bare
+  https://example.com/indented
+
+---
+
+(document
+  (request
+    (request_line
+      (method)
+      (url)))
+  (request
+    (request_line
+      (url)))
+  (request
+    (request_line
+      (url))))
+
+========================================================================
+A status line right under a request starts a response
+========================================================================
+
+GET http://x/a
+HTTP/1.1 200 OK
+x: y
+
+---
+
+(document
+  (request
+    (request_line
+      (method)
+      (url)))
+  (response
+    (status_line
+      (status)
+      (reason_phrase))
+    (header
+      (header_name)
+      (value))))

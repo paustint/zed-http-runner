@@ -12,8 +12,11 @@
  * There is no external scanner. The grammar is line oriented: a newline is
  * attached to the line it terminates (the parser prefers to shift it), so a
  * newline that reaches the document level is a blank line. A request body
- * starts after a blank line and runs until the next `###` line or the end
- * of the file, the same rule VS Code REST Client uses.
+ * starts after a blank line (or right after the headers, for a line that
+ * cannot be a header) and runs until the next `###` line or the end of the
+ * file, the same rule VS Code REST Client uses. A line straight after the
+ * blank line that starts a new block (comment, request, curl, `@var`)
+ * means the request has no body.
  */
 
 /* eslint-disable no-undef */
@@ -35,6 +38,9 @@ const PREC = {
   // newline at the end of the file.
   word: 3,
   option: 4,
+  // Body lines after the first one: beat anything that could start a new
+  // block, except `###`.
+  body_more: 4,
   separator: 5,
   // A quoted or bare segment glued to the previous one (no blank between)
   // continues the same shell word.
@@ -51,8 +57,9 @@ const WORD_STOP = String.raw`\s'"\\;&|<>()\x60$`;
 module.exports = grammar({
   name: 'http_request',
 
-  // Spaces, tabs and shell line continuations may appear between tokens.
-  extras: $ => [/[ \t]+/, $.line_continuation],
+  // Spaces and tabs may appear between tokens. Shell line continuations are
+  // only part of curl commands.
+  extras: _ => [/[ \t]+/],
 
   conflicts: $ => [],
 
@@ -153,7 +160,9 @@ module.exports = grammar({
       repeat(choice($._immediate_variable, $._immediate_url_text)),
     )),
     _url_text: _ => token(/[^\s{]+|\{/),
-    _immediate_url_text: _ => token.immediate(/[^\s{]+|\{/),
+    // Glued to the previous piece of the URL; outranks tokens that could start
+    // a new block (`{{user}}@host`, `{{page}}#top`, `{{base}}https://…`).
+    _immediate_url_text: _ => token.immediate(prec(PREC.immediate, /[^\s{]+|\{/)),
 
     _bare_url: $ => prec.right(seq(
       token(prec(PREC.keyword, /https?:\/\/[^\s{]*/)),
@@ -171,12 +180,15 @@ module.exports = grammar({
     header_name: _ => /[A-Za-z0-9!$%&'*+.^_`|~-]+/,
 
     // Everything after the blank line, up to the next `###` or end of file.
+    // The first line has the lowest precedence (a comment or request there
+    // means "no body"); later lines outrank everything but `###`.
     body: $ => prec.right(seq(
       $._body_line,
-      repeat(choice($._body_line, $._nl)),
+      repeat(choice($._body_more, $._nl)),
     )),
 
     _body_line: _ => token(prec(PREC.body, /[^\r\n]+/)),
+    _body_more: _ => token(prec(PREC.body_more, /[^\r\n]+/)),
 
     // ------------------------------------------------------------------
     // curl command
@@ -187,7 +199,9 @@ module.exports = grammar({
         field('option', $.option),
         field('argument', $.argument),
         $.shell_operator,
-        $.comment,
+        $.line_continuation,
+        // In a shell, `#` at the start of a word starts a comment, even `###`.
+        alias(token(prec(PREC.immediate, /#[^\r\n]*/)), $.comment),
       )),
       optional($._nl),
     )),
@@ -209,6 +223,8 @@ module.exports = grammar({
       $.string,
       $.word,
       $.expansion,
+      // A `$` that starts nothing is a literal dollar (also `$"…"`).
+      alias(token(prec(-1, '$')), $.word),
     ),
 
     _immediate_segment: $ => choice(
@@ -217,6 +233,7 @@ module.exports = grammar({
       alias($._immediate_string, $.string),
       alias(token.immediate(prec(PREC.immediate, new RegExp(`([^${WORD_STOP}]|\\\\[^\\r\\n])+`))), $.word),
       alias(token.immediate(/\$\{[^}\r\n]*\}|\$\([^)\r\n]*\)?|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9#?*@!$-]|\x60[^\x60]*\x60?/), $.expansion),
+      alias(token.immediate(prec(-1, '$')), $.word),
     ),
 
     word: _ => token(prec(PREC.word, new RegExp(`([^${WORD_STOP}#]|\\\\[^\\r\\n])([^${WORD_STOP}]|\\\\[^\\r\\n])*`))),
@@ -284,13 +301,15 @@ module.exports = grammar({
       )),
     )),
 
+    // "HTTP/1.1 200" is one token, so a line that merely starts with
+    // "HTTP/1.1" (in a body, say) never starts a response. Any three digits:
+    // curl accepts them, and an unparsed status line would let the body be
+    // read as requests.
     status_line: $ => seq(
-      field('version', $.http_version),
-      field('status', $.status_code),
+      field('status', alias(token(prec(PREC.keyword, /HTTP\/[0-9](\.[0-9])?[ \t]+[0-9][0-9][0-9]/)), $.status)),
       optional(field('reason', $.reason_phrase)),
     ),
 
-    status_code: _ => /[1-5][0-9][0-9]/,
     reason_phrase: _ => token(prec(PREC.option, /[^\r\n]+/)),
 
     // Unlike a request body, a response body ignores `###`.
