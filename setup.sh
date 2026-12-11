@@ -36,8 +36,13 @@ node_bin="$(command -v node || true)"
 [[ -n "$node_bin" ]] || die "node (18 or newer) is required and was not found on PATH"
 node_major="$("$node_bin" -p 'process.versions.node.split(".")[0]')"
 (( node_major >= 18 )) || die "node $("$node_bin" --version) is too old; 18 or newer is required"
-# Resolve version-manager shims (fnm, volta, asdf) to the real binary.
-node_real="$("$node_bin" -p 'require("fs").realpathSync(process.execPath)')"
+# Keep stable paths as found (Homebrew's /opt/homebrew/bin/node survives
+# upgrades; its Cellar target does not). fnm's per-shell shim directories are
+# temporary, so resolve those to the real binary.
+node_real="$node_bin"
+case "$node_bin" in
+  *fnm_multishells*) node_real="$("$node_bin" -p 'require("fs").realpathSync(process.execPath)')" ;;
+esac
 
 say "== extension manifest"
 node "$repo/scripts/configure-manifest.mjs"
