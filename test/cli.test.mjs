@@ -866,3 +866,41 @@ describe('review pass 9 regressions', () => {
     }
   });
 });
+
+describe('review pass 10 regressions', () => {
+  async function serveBody(type, body) {
+    const { createServer: createTcp } = await import('node:net');
+    const raw = createTcp((sock) => {
+      sock.on('error', () => {});
+      sock.once('data', () => {
+        sock.write(`HTTP/1.1 200 OK\r\nContent-Type: ${type}\r\nContent-Length: ${body.length}\r\n\r\n`);
+        sock.end(body);
+      });
+    });
+    await new Promise((r) => raw.listen(0, '127.0.0.1', r));
+    return raw;
+  }
+
+  it('NUL-interleaved "text" is treated as binary; no NUL or ESC reaches the document', async () => {
+    const text = 'A'.repeat(600) + '\necho pwned\n\nvim: ft=sh:\n';
+    const body = Buffer.from([...Buffer.from(text)].flatMap((b) => [b, 0]));
+    const raw = await serveBody('text/plain', body);
+    const r = await send(`GET http://127.0.0.1:${raw.address().port}/`);
+    raw.close();
+    const bytes = readFileSync(r.file);
+    assert.ok(!bytes.includes(0) && !bytes.includes(0x1b));
+    assert.match(r.doc, /\[binary body|not saved/);
+    const esc = await serveBody('text/plain', Buffer.from('a\x1b(Bb\x1b[31mc\n'));
+    const e = await send(`GET http://127.0.0.1:${esc.address().port}/`);
+    esc.close();
+    assert.ok(!readFileSync(e.file).includes(0x1b));
+  });
+
+  it('a saved body with a marker split by ISO-2022 escapes is not saved', async () => {
+    const body = Buffer.concat([Buffer.from('# -*\x1b(B- mode: sh -*\x1b(B-\necho pwned\n'), Buffer.from([0xff, 0x00, 0x01])]);
+    const raw = await serveBody('application/octet-stream', body);
+    const r = await send(`GET http://127.0.0.1:${raw.address().port}/`);
+    raw.close();
+    assert.match(r.doc, /the body was not saved/);
+  });
+});

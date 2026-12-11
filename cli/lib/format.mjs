@@ -67,7 +67,10 @@ export function hasModelineMarker(text) {
  * alignment, as Zed may detect), contain a modeline marker or a #! line.
  */
 export function bytesHaveModelineMarker(buf) {
-  const views = [buf.toString('latin1')];
+  const latin1 = buf.toString('latin1');
+  // Files with ESC go through Zed's encoding detector; ISO-2022-JP escape
+  // sequences (ESC ( B …) decode to nothing and can split a marker.
+  const views = [latin1, latin1.replace(/\x1b(\$\(?|\(|\))[@-Z]/g, ''), latin1.replace(/\x1b/g, '')];
   for (const enc of ['utf-16le', 'utf-16be']) {
     for (const offset of [0, 1]) views.push(new TextDecoder(enc).decode(buf.subarray(offset)));
   }
@@ -143,7 +146,9 @@ export function decodeBody(body, contentType, truncated = false) {
   if (body.length === 0) return '';
   const type = mediaTypeOf(contentType);
   if (BINARY_TYPE.test(type) && !TEXTUAL_TYPE.test(type)) return null; // svg+xml is text
-  if (!TEXTUAL_TYPE.test(type) && body.subarray(0, 8192).includes(0)) return null;
+  // NUL means binary whatever the declared type: NUL-interleaved "text"
+  // would make Zed read the file as UTF-16 (where a modeline could hide).
+  if (body.includes(0)) return null;
   // Canonical name: "utf8", "UTF-8" and "unicode-1-1-utf-8" all become "utf-8".
   let charset;
   try {
@@ -218,8 +223,13 @@ export async function renderResponse({ method, url, result, notes, now, maxDispl
       // display limit it is shown as it came.
       text = prettyJson(text, '  ', maxDisplayBytes) ?? text;
     }
-    // Display only: a lone CR would not parse as part of a line.
-    bodyText = text.replace(/\r\n?/g, '\n').trimEnd();
+    // Display only: a lone CR would not parse as part of a line, and other
+    // control characters (ESC, …) would send Zed's encoding detector off
+    // the plain-UTF-8 path, where a server could hide a modeline.
+    bodyText = text
+      .replace(/\r\n?/g, '\n')
+      .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '\ufffd')
+      .trimEnd();
   }
   for (const note of notes) lines.push(commentLine(`note: ${note}`));
 

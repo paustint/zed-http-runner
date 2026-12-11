@@ -132,6 +132,9 @@ the checkout. Zed builds the grammar from a git commit, and `setup.sh` points
 `extension.toml` at the current one. Then reinstall the dev extension, or
 click "Rebuild" on the Extensions page.
 
+Recommended in Zed's settings (`zed: open settings`): `"modeline_lines": 0`
+(see Safety).
+
 `setup.sh` changes nothing outside the repo except
 `~/.local/bin/zed-http` and, with `--global-task`, `~/.config/zed/tasks.json`
 (backed up to `tasks.json.bak` first).
@@ -239,6 +242,9 @@ shell):
   `--proto =http,https --proto-redir =http,https`, and without a controlling
   terminal, so it can never stop at an invisible password prompt
   (`-u user` without a password sends an empty one).
+- **Recommended:** set `"modeline_lines": 0` in Zed's settings. It turns
+  off modelines everywhere, which closes this whole class of tricks for
+  any file you open, not only zed-http's.
 - Editor modelines from a server (`-*- mode: … -*-`, `vim: …`) are defused
   in the response tab: a zero-width space goes into every marker in the
   first and last 16 KB (Zed reads 1 KB at each end). This is display only;
@@ -559,6 +565,13 @@ in `test/`). The main ones:
   (Zed reads 1 KB), and saved bodies are checked as Latin-1 and UTF-16. Also:
   - image extensions are matched exactly;
   - an unusable response directory is reported instead of crashing.
+- **pass 10** (Claude, against Zed's own decoding code):
+  - a NUL-interleaved "text" body made Zed read the whole response tab as
+    UTF-16, where a modeline could hide. Text containing NUL is now
+    binary, and other control characters in a displayed body become
+    U+FFFD;
+  - an ISO-2022-JP escape (`-*ESC(B-`) could hide a marker in a saved body;
+    such views are checked too.
 
 ## Layout
 
