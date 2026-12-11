@@ -60,8 +60,19 @@ function mask(text) {
   return out;
 }
 
+// Commands written by earlier versions of this script.
+const OUTDATED_COMMANDS = ['"command": "\\"$HOME/.local/bin/zed-http\\" send",'];
+
 export function addTask(text, taskJson) {
-  if (text.includes(`"${LABEL}"`)) return { text, changed: false };
+  if (text.includes(`"${LABEL}"`)) {
+    // Upgrade an entry written by an older version (which lacked --selection-only).
+    let upgraded = text;
+    for (const old of OUTDATED_COMMANDS) {
+      upgraded = upgraded.replace(old, `"command": ${JSON.stringify(TASK.command)},`);
+    }
+    upgraded = upgraded.replace(/\n\s*"env": \{\n\s*"ZED_HTTP_SELECTION_PRESENT": "\$ZED_SELECTED_TEXT"\n\s*\},/, '');
+    return { text: upgraded, changed: upgraded !== text };
+  }
   const masked = mask(text);
   const close = masked.lastIndexOf(']');
   const open = masked.indexOf('[');
@@ -102,7 +113,8 @@ function main() {
   }
   copyFileSync(file, `${file}.bak`);
   writeFileSync(file, result.text);
-  console.log(`added the "${LABEL}" task to ${file} (backup: ${file}.bak)`);
+  const verb = before.includes(`"${LABEL}"`) ? 'updated' : 'added';
+  console.log(`${verb} the "${LABEL}" task in ${file} (backup: ${file}.bak)`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main();

@@ -1,7 +1,8 @@
 # The documents zed-http writes. Same grammar as "HTTP Request", but no
 # runnables and no task: nothing in a response (which a server controls) can
-# ever become a send button. highlights.scm and injections.scm are copies of
-# the ones in ../http-request (test/e2e.test.mjs checks they stay identical).
+# ever become a send button. highlights.scm is a copy of the one in
+# ../http-request (test/e2e.test.mjs checks it stays identical); bodies are
+# injected as JSON only.
 name = "HTTP Response"
 grammar = "http_request"
 path_suffixes = ["http-response"]

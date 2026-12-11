@@ -245,6 +245,22 @@ describe('curl option checks', () => {
     }
   });
 
+  it('review pass 3: whitespace before ;headers=, -b empty, -m forms, strict -z dates', () => {
+    for (const v of ['a=b;\nheaders=@/f', 'a=b;\vheaders=@/f', 'a=b;\fheaders=@/f', 'a=b;\r\nheaders=@/f', 'a=(;\nheaders=</f']) {
+      assert.match(parseCurlArgs(['-F', v, 'http://x']).errors.join(), /local file/, JSON.stringify(v));
+    }
+    ok(['-L', '-b', '', 'http://x']);
+    for (const m of ['0x10', '1e10', '-1', '']) {
+      const r = ok(['-m', m, 'http://x']);
+      assert.equal(r.maxTime, null, m);
+    }
+    assert.equal(ok(['-m', '5', '-m', '0', 'http://x']).maxTime, 5);
+    assert.equal(ok(['-m', '2.5', 'http://x']).maxTime, 2.5);
+    for (const z of ['99-foo-99', '99999999', 'notes.txt', '20251399']) {
+      assert.match(parseCurlArgs(['-z', z, 'http://x']).errors.join(), /local file/, z);
+    }
+  });
+
   it('accepts --no-<flag> for boolean options only', () => {
     ok(['--no-compressed', '--no-keepalive', 'http://x']);
     assert.ok(parseCurlArgs(['--no-header', 'x', 'http://x']).errors.length);
@@ -378,6 +394,21 @@ GET http://x/g
     assert.ok(unresolved.size > 0);
   });
 
+  it('review pass 3: spans, inline comments, non-ASCII spaces, curl\\ at EOF, file parts', () => {
+    const kinds = (t) => parseDocument(t).blocks.map((b) => `${b.kind}${b.startLine}-${b.endLine}`).join(' ');
+    assert.equal(kinds("curl http://x `a'b`\ncurl http://y 'c'"), 'curl0-0 curl1-1');
+    assert.equal(kinds('curl "$(a"b)" http://x\ncurl "http://y"'), 'curl0-0 curl1-1');
+    assert.equal(kinds("curl http://x ${a'b\nGET http://y'"), 'curl0-0 request1-1');
+    assert.equal(kinds("curl $'\\c' http://x\nGET http://y"), 'curl0-0 request1-1');
+    assert.equal(kinds('curl http://x/4\\\n#frag \\\n  -H a'), 'curl0-2');
+    assert.equal(kinds('curl\\'), 'invalid0-0');
+    const inline = parseDocument('GET http://x/a # note\nhttps://x/b // note\n').blocks;
+    assert.deepEqual(inline.map((b) => [b.url, b.problems.length]), [['http://x/a', 0], ['https://x/b', 0]]);
+    assert.equal(parseDocument('GET http://x/a\u00a0b').blocks[0].url, 'http://x/a\u00a0b');
+    const mp = parseDocument('POST http://x\nContent-Type: multipart/form-data; boundary=b\n\n--b\n< ./a.txt\n--b--\n').blocks[0];
+    assert.match(mp.notes.join(), /files are not read/);
+  });
+
   it('first request in a selection', () => {
     const sel = parseDocument('# hi\n\nGET http://x/1\n\n###\ncurl http://x/2\n');
     const { block, count } = firstRequest(sel);
@@ -440,6 +471,12 @@ describe('response formatting', () => {
     assert.equal(decodeBody(Buffer.from([0x61, 0xff]), 'text/plain; charset=utf8', true), null);
   });
 
+  it('drops response header names the grammar cannot read', () => {
+    const block = finalHeaderBlock('HTTP/1.1 200 OK\r\n#debug: 1\r\nx#id: 2\r\nok: 3\r\n\r\n');
+    assert.deepEqual(block.headers, ['ok: 3']);
+    assert.equal(block.dropped, 2);
+  });
+
   it('skips a proxy CONNECT response', () => {
     assert.equal(finalHeaderBlock('HTTP/1.1 200 Connection established\r\n\r\n'), null);
     assert.equal(
@@ -478,6 +515,16 @@ describe('global task installer', async () => {
     assert.ok(changed);
     assert.ok(text.startsWith('// Static tasks configuration.\n//\n// Example: [ "x" ]\n'));
     assert.deepEqual(parse(text).map((t) => t.label), ['Example task', LABEL]);
+  });
+
+  it('upgrades an entry written by an older version', () => {
+    const old = '[\n  {\n    "label": "HTTP: send selection",\n    "command": "\\"$HOME/.local/bin/zed-http\\" send",\n    "env": {\n      "ZED_HTTP_SELECTION_PRESENT": "$ZED_SELECTED_TEXT"\n    },\n    "reveal": "never"\n  }\n]\n';
+    const { text, changed } = addTask(old, task);
+    assert.ok(changed);
+    const [t] = parse(text);
+    assert.equal(t.command, '"$HOME/.local/bin/zed-http" send --selection-only');
+    assert.equal(t.env, undefined);
+    assert.equal(addTask(text, task).changed, false);
   });
 
   it('handles empty arrays, trailing commas and repeats', () => {

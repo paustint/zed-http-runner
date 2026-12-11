@@ -16,7 +16,8 @@ import { prettyJson } from './json.mjs';
 // "application/vnd.start+json" or a "boundary=…tar…" is not "binary".
 const TEXTUAL_TYPE = /^text\/|[/+](json|xml|javascript|ecmascript|yaml|x-yaml|csv|graphql|x-www-form-urlencoded|ndjson|x-ndjson|html|svg\+xml)$|\/json[^/]*$/i;
 const BINARY_TYPE = /^(image|audio|video|font)\/|^application\/(octet-stream|pdf|zip|gzip|x-gzip|x-tar|x-7z-compressed|x-bzip2|x-protobuf|protobuf|msgpack|x-msgpack|wasm|vnd\.ms-excel|vnd\.openxmlformats-[\w.-]+)$/i;
-const HEADER_LINE = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+[ \t]*:/;
+// The grammar's header_name (no `#`, so a line can never read as a comment).
+const HEADER_LINE = /^[A-Za-z0-9!$%&'*+.^_`|~-]+[ \t]*:/;
 // The grammar's status token: anything else would not parse as a response.
 const STATUS_LINE = /^HTTP\/[0-9](\.[0-9])?[ \t]+[0-9]{3}([ \t]|$)/;
 const EXTENSIONS = [

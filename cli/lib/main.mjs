@@ -88,6 +88,13 @@ function readStdin() {
 /** Which request to send, and the file variables in scope. */
 function resolveInput(flags, env) {
   const notes = [];
+  // --selection-only (the global task, offered in every file type) uses the
+  // selection and nothing else: no clicked request, no file at the cursor,
+  // and no @variables from whatever file happens to be open.
+  if (flags.selectionOnly) {
+    env = { ZED_SELECTED_TEXT: env.ZED_SELECTED_TEXT };
+    flags = { ...flags, file: undefined, line: undefined };
+  }
   const file = flags.file ?? env.ZED_FILE;
   const row = flags.line ?? (env.ZED_ROW ? Number(env.ZED_ROW) : undefined);
   let fileText = null;
@@ -119,6 +126,8 @@ function resolveInput(flags, env) {
   if (env.ZED_CUSTOM_request && env.ZED_CUSTOM_request.trim()) {
     block = fromText(env.ZED_CUSTOM_request, 'the request');
     source = 'request';
+    // Never fall through to a different request than the one clicked.
+    if (!block) throw new InputError(['the clicked request could not be read:', env.ZED_CUSTOM_request.split('\n')[0].slice(0, 120)]);
   }
   if (!block && env.ZED_SELECTED_TEXT && env.ZED_SELECTED_TEXT.trim()) {
     block = fromText(env.ZED_SELECTED_TEXT, 'the selection');
@@ -128,9 +137,7 @@ function resolveInput(flags, env) {
     block = fromText(flags.stdin ? readStdin() : flags.text, 'the input');
     source = 'text';
   }
-  // --selection-only (the global task, offered in every file type): never
-  // fall back to "the request at the cursor" in some unrelated file.
-  if (!block && !flags.selectionOnly && fileDoc && row !== undefined && Number.isFinite(row)) {
+  if (!block && fileDoc && row !== undefined && Number.isFinite(row)) {
     block = requestAtRow(fileDoc, Math.max(0, row - 1));
     source = 'file';
   }
@@ -150,7 +157,9 @@ export function prepareRequest(block, variables, { allowFileReads = false, home 
   const { substitute, unresolved } = makeSubstituter(variables);
   const notes = [];
   if (block.kind === 'curl') {
-    const { words, errors } = scanCommand(block.text, 0, { home });
+    // `~` is only expanded when file reads are allowed: otherwise a pasted
+    // `-A ~` would send your home directory (and user name) to the server.
+    const { words, errors } = scanCommand(block.text, 0, { home: allowFileReads ? home : undefined });
     if (errors.length) {
       throw new InputError(
         ['the curl command was not run:', ...errors.map((e) => e.message)],
@@ -179,6 +188,7 @@ export function prepareRequest(block, variables, { allowFileReads = false, home 
 
   // REST Client style request.
   if (block.problems.length) throw new InputError(['the request was not sent:', ...block.problems]);
+  notes.push(...(block.notes ?? []));
   const url = substitute(block.url);
   if (url.startsWith('@')) throw new InputError([`URL ${JSON.stringify(url.slice(0, 40))} starts with "@"; curl may read it as a file name`]);
   const method = block.method;

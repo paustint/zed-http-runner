@@ -12,7 +12,8 @@ export const METHODS = [
 ];
 
 // A URL: no blanks, except inside {{…}} (e.g. {{$randomInt 1 100}}).
-const URL = String.raw`(?:\{\{[^}\r\n]*\}\}|[^\s{]|\{)+`;
+// ASCII whitespace only, like tree-sitter's \s (a no-break space is part of the URL).
+const URL = String.raw`(?:\{\{[^}\r\n]*\}\}|[^\t\n\v\f\r {]|\{)+`;
 
 const RE = {
   blank: /^[ \t]*$/,
@@ -20,9 +21,10 @@ const RE = {
   comment: /^[ \t]*(#|\/\/)/,
   variable: /^[ \t]*@([A-Za-z_][A-Za-z0-9_.-]*)[ \t]*=(.*)$/,
   curl: /^[ \t]*curl([ \t]|\\\r?$)/,
-  requestLine: new RegExp(`^[ \\t]*(${METHODS.join('|')})[ \\t]+(${URL})(?:[ \\t]+(HTTP\\/[0-9](?:\\.[0-9])?))?[ \\t]*$`),
+  // A trailing `# …` / `// …` is a comment on the same line, as in the grammar.
+  requestLine: new RegExp(`^[ \\t]*(${METHODS.join('|')})[ \\t]+(${URL})(?:[ \\t]+(HTTP\\/[0-9](?:\\.[0-9])?))?[ \\t]*(?:(?<=[ \\t])(?:#|\\/\\/).*)?$`),
   methodStart: new RegExp(`^[ \\t]*(${METHODS.join('|')})[ \\t]`),
-  bareUrl: new RegExp(`^[ \\t]*(https?:\\/\\/${URL.replace('+', '*')})[ \\t]*$`),
+  bareUrl: new RegExp(`^[ \\t]*(https?:\\/\\/${URL.replace('+', '*')})[ \\t]*(?:(?<=[ \\t])(?:#|\\/\\/).*)?$`),
   bareUrlStart: /^[ \t]*https?:\/\//,
   header: /^[ \t]*([A-Za-z0-9!$%&'*+.^_`|~-]+)[ \t]*:[ \t]*(.*?)[ \t]*$/,
   headerNameStart: /^[ \t]*[A-Za-z0-9!$%&'*+.^_`|~-]/,
@@ -123,7 +125,8 @@ export function parseDocument(text) {
       n++;
       continue;
     }
-    if (RE.curl.test(line)) {
+    // `curl\` needs a newline after the backslash, as in the grammar.
+    if (RE.curl.test(line) && !(n === lines.length - 1 && /\\$/.test(line) && !/[ \t]/.test(line.trim().slice(4)))) {
       // The command ends at the first newline that is not escaped or quoted.
       const { end } = scanCommand(text, offsets[n]);
       const endLine = Math.max(n, lineAt(offsets, end));
@@ -155,6 +158,7 @@ export function parseDocument(text) {
 
 function parseRequest(lines, start) {
   const problems = [];
+  const notes = [];
   const first = lines[start];
   let method;
   let url;
@@ -230,8 +234,11 @@ function parseRequest(lines, start) {
 
   function finish(body) {
     if (body !== null) {
-      const included = /^[ \t]*<[ \t]+\S/.exec(body);
-      if (included) problems.push('request bodies loaded from a file ("< path") are not supported; paste the content instead');
+      if (/^[ \t]*<[ \t]+\S/.test(body)) {
+        problems.push('request bodies loaded from a file ("< path") are not supported; paste the content instead');
+      } else if (/^[ \t]*<[ \t]+\S/m.test(body)) {
+        notes.push('lines starting with "< path" (REST Client file parts) are sent as text; files are not read');
+      }
     }
     return {
       kind: 'request',
@@ -244,6 +251,7 @@ function parseRequest(lines, start) {
       headers,
       body,
       problems,
+      notes,
     };
   }
 }

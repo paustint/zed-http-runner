@@ -124,11 +124,12 @@ for (const [longs, short, arg, policy] of TABLE) {
 const DATE_LIKE = new RegExp(
   '^(' +
     // Wed, 01 Jan 2025 00:00:00 GMT (RFC 1123/850-ish)
-    String.raw`([A-Za-z]{3,9},? )?\d{1,2}[ -][A-Za-z]{3}[ -]\d{2,4}( \d{2}:\d{2}(:\d{2})?)?( ?(GMT|UTC|[+-]\d{4}))?` +
+    String.raw`((Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,? )?(0?[1-9]|[12]\d|3[01])[ -](Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[ -]\d{2,4}( \d{2}:\d{2}(:\d{2})?)?( ?(GMT|UTC|[+-]\d{4}))?` +
     '|' +
     // 20250101 / 2025-01-01 [12:00:00]
-    String.raw`\d{4}-?\d{2}-?\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?( ?(GMT|UTC|Z|[+-]\d{2}:?\d{2}))?` +
+    String.raw`(19|20)\d\d-?(0[1-9]|1[0-2])-?(0[1-9]|[12]\d|3[01])([ T]\d{2}:\d{2}(:\d{2})?)?( ?(GMT|UTC|Z|[+-]\d{2}:?\d{2}))?` +
   ')$',
+  'i',
 );
 
 const FILE_READ_CHECKS = {
@@ -136,7 +137,8 @@ const FILE_READ_CHECKS = {
   urlencode: (v) => /^[^=@]*@/.test(v),
   urlquery: (v) => /^\+?[^=@]*@/.test(v),
   // name=@file, name=<file, and ;headers=@file / ;headers=<file part headers
-  form: (v) => /^[^=]*=[ \t]*[@<]/.test(v) || /;[ \t]*headers[ \t]*=[ \t]*"?[ \t]*[@<]/i.test(v),
+  // (curl skips any whitespace, newlines included, around these parameters)
+  form: (v) => /^[^=]*=\s*[@<]/.test(v) || /headers\s*=\s*"?\s*[@<]/i.test(v),
   tlsfile: () => true,
   pinned: (v) => !/^sha256\/\//.test(v),
   // curl reads the value as a date first, and as a file only if that fails.
@@ -144,7 +146,8 @@ const FILE_READ_CHECKS = {
   timecond: (v) => !DATE_LIKE.test(v.replace(/^[-+=]/, '')),
   header: (v) => v.startsWith('@'),
   // curl reads a file for "@path" (even with "=" in it) or for any value without "=".
-  cookie: (v) => v.startsWith('@') || !v.includes('='),
+  // (-b '' only switches the cookie engine on)
+  cookie: (v) => v !== '' && (v.startsWith('@') || !v.includes('=')),
   upload: () => true,
 };
 
@@ -217,12 +220,13 @@ export function parseCurlArgs(words, options = {}) {
       case 'maxtime': {
         // curl treats 0 (and garbage) as "no limit"; then zed-http's own
         // default applies.
-        const seconds = Number(value);
-        maxTime = Number.isFinite(seconds) && seconds > 0 ? seconds : null;
-        if (maxTime === null) {
+        const seconds = /^\d+(\.\d+)?$/.test(value ?? '') ? Number(value) : NaN;
+        if (!(seconds > 0)) {
+          // An earlier valid -m stays in force.
           warnings.push(`ignored ${shown} ${truncate(value ?? '', 20)}: not a positive number of seconds`);
           return;
         }
+        maxTime = seconds;
         break;
       }
       case 'data':
@@ -263,8 +267,8 @@ export function parseCurlArgs(words, options = {}) {
         if (base && !base.arg) spec = { ...base, name: word, negated: true };
       }
       if (!spec) {
+        // (curl has no --name=value form either)
         errors.push(`curl option ${word} is not supported by zed-http`);
-        if (word.includes('=')) continue;
         continue;
       }
       let value;

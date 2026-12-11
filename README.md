@@ -236,11 +236,13 @@ shell):
   query, so nothing a server sends can become a ▶ button. Saved bodies
   (`response-body.bin`, …) cannot turn into request files either: the
   request language is chosen by file extension only (no first-line
-  detection). One residual, accepted risk: the response's JSON (or HTML/XML)
-  body is highlighted by injecting those languages, and Zed also evaluates
-  *their* runnable queries. Today no task is attached to them outside
-  `package.json`-style files, so nothing is offered. If that ever changes,
-  delete `languages/http-response/injections.scm`.
+  detection). The response body is highlighted by injecting JSON only (HTML
+  would bring JavaScript and its test runnables along). Zed evaluates the
+  JSON language's own runnable query too, but its tasks only apply to
+  `package.json`/`composer.json` files. If that ever changes, delete
+  `languages/http-response/injections.scm`.
+- A pasted `~` is sent as written; it is expanded to your home directory
+  only when `ZED_HTTP_ALLOW_FILE_READS=1` (where `-d @~/file` needs it).
 - `{{variables}}` are substituted into the already-split words, so a variable
   value can never become shell syntax.
 - Request text reaches the CLI through an environment variable, never through
@@ -327,8 +329,8 @@ shell):
   highlighted but ignored. Plain requests always follow redirects; use a curl
   command without `-L` for the other behaviour.
 - No cookie jar shared between requests.
-- No `< ./file.json` body includes or multipart file parts (refused with a
-  note), and no GraphQL request mode.
+- No `< ./file.json` body includes (refused) or multipart file parts (sent
+  as text, with a note), and no GraphQL request mode.
 - No multi-line query continuation (`?a=1` / `&b=2` on the lines below the
   request line).
 - curl commands copied for Windows (`cmd` `^` escapes, PowerShell) are not
@@ -354,7 +356,7 @@ npm, git, curl, a C compiler, Rust, and cmake; it downloads wasi-sdk 34.
 
 1. `tree-sitter generate --abi 14` reproduces the committed `grammar/src`
    exactly.
-2. `tree-sitter test`: 37 corpus cases (Chrome and Firefox curl output,
+2. `tree-sitter test`: 41 corpus cases (Chrome and Firefox curl output,
    `$'…'`, continuations, operators, plain requests and bodies, separators,
    variables, CRLF, missing final newline, response documents). None
    contains an ERROR node.
@@ -428,6 +430,24 @@ in `test/`). The main ones:
   - `http:x` or `HTTP/2 …` lines under headers parsed differently;
   - huge `-m` values overflowing Node's timer;
   - curl and its temporary files outliving a cancelled task.
+- **pass 3** (both reviewers again):
+  - `-F 'a=b;⏎headers=@file'`: curl skips newlines and other whitespace
+    after `;`;
+  - a pasted `~` expanded to your home directory;
+  - `--selection-only` still looked at the clicked request and the open
+    file;
+  - an unreadable clicked request fell through to a different request;
+  - older installs of the global task were not upgraded by `setup.sh`;
+  - HTML injection in the response tab;
+  - grammar/CLI disagreements on backtick and `$(…)` spans containing
+    quotes, an unclosed `${`, `$'\c'`, `word\⏎#x`, inline `# comments`,
+    and non-ASCII spaces in URLs;
+  - `#` in response header names;
+  - stricter `-m` and `-z` parsing;
+  - `-b ''`;
+  - a note for multipart `< file` lines.
+  - Two reported issues were not bugs: curl accepts `-G -d … --head`, and
+    curl has no `--name=value` syntax either.
 
 ## Layout
 

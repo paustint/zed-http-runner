@@ -127,12 +127,16 @@ export function scanCommand(src, start = 0, options = {}) {
         i++;
         continue;
       }
-      case '`':
+      case '`': {
+        // Step over the whole `…` (to the closing backtick or the end of the
+        // line), as the grammar does, so quotes inside it open nothing.
         fail('command substitution with backticks is not supported');
+        const span = backtickSpan(src, i);
         begin();
-        word += c;
-        i++;
+        word += span;
+        i += span.length;
         continue;
+      }
       case '#':
         if (word === null) {
           // Comment: runs to the end of the line and ends the command.
@@ -176,8 +180,14 @@ export function scanCommand(src, start = 0, options = {}) {
 }
 
 function expansionPreview(src, i) {
-  const m = /^\$(\{[^}\n]*\}?|\([^)\n]*\)?|[A-Za-z_][A-Za-z0-9_]*|.)/.exec(src.slice(i, i + 200));
+  // Same shapes as the grammar's `expansion` token.
+  const m = /^\$(\{[^}\r\n]*\}?|\([^)\r\n]*\)?|[A-Za-z_][A-Za-z0-9_]*|.)/.exec(src.slice(i, i + 10000));
   return m ? m[0] : '$';
+}
+
+function backtickSpan(src, i) {
+  const m = /^`[^`\r\n]*`?/.exec(src.slice(i, i + 10000));
+  return m[0];
 }
 
 function operatorPreview(src, i) {
@@ -208,7 +218,11 @@ function scanDoubleQuoted(src, i, fail) {
     if (c === '$') {
       const next = src[i + 1];
       if (next !== undefined && EXPANSION_START.test(next)) {
-        fail(`shell expansion "${expansionPreview(src, i)}" is not supported; write the value out`, i);
+        const preview = expansionPreview(src, i);
+        fail(`shell expansion "${preview}" is not supported; write the value out`, i);
+        value += preview;
+        i += preview.length;
+        continue;
       }
       value += '$';
       i++;
@@ -216,6 +230,10 @@ function scanDoubleQuoted(src, i, fail) {
     }
     if (c === '`') {
       fail('command substitution with backticks is not supported', i);
+      const span = backtickSpan(src, i);
+      value += span;
+      i += span.length;
+      continue;
     }
     value += c;
     i++;

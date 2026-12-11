@@ -296,7 +296,7 @@ describe('failures', () => {
   it('invalid input: exit 2, nothing sent, reason in the document', async () => {
     for (const [request, re] of [
       ['', /no request found/],
-      ['hello world', /no request found/],
+      ['hello world', /could not be read/],
       ['GET http://x\nnot a header', /expected a header/],
       ['GET http://x/ trailing words', /expected "METHOD URL/],
       ['curl -H "a: b"', /no URL/],
@@ -306,10 +306,10 @@ describe('failures', () => {
       ['curl -c jar http://x', /writes a file/],
       ['curl --next http://x', /more than one request/],
       ["curl 'http://x", /unterminated single quote/],
-      ['wget http://x', /no request found/],
-      ['sudo curl http://x', /no request found/],
-      ['FOO=1 curl http://x', /no request found/],
-      ['/usr/bin/curl http://x', /no request found/],
+      ['wget http://x', /could not be read/],
+      ['sudo curl http://x', /could not be read/],
+      ['FOO=1 curl http://x', /could not be read/],
+      ['/usr/bin/curl http://x', /could not be read/],
     ]) {
       const r = await send(request);
       assert.equal(r.code, 2, `${request}: ${r.doc}`);
@@ -576,5 +576,33 @@ describe('review pass 2 regressions', () => {
     assert.deepEqual(readdirSync(tmp).filter((f) => f.startsWith('zed-http-')), []);
     const { spawnSync } = await import('node:child_process');
     assert.equal(spawnSync('pgrep', ['-f', tag]).status, 1, 'no curl left running');
+  });
+});
+
+describe('review pass 3 regressions', () => {
+  it('a pasted ~ is not expanded (it would send your home directory)', async () => {
+    const e = echoed((await send(`curl ${base}/echo -A ~ -H 'X-P: 1' -d ~/probe`)).doc);
+    assert.equal(e.headers['user-agent'], '~');
+    assert.equal(e.body, '~/probe');
+  });
+
+  it('--selection-only ignores the clicked request and the open file', async () => {
+    const file = join(work, 'vars-only.http');
+    writeFileSync(file, '@who = file\n');
+    const r = await send(`GET ${base}/echo?from=click`, {
+      args: ['--selection-only'],
+      env: { ZED_FILE: file, ZED_SELECTED_TEXT: `GET ${base}/echo?who={{who}}` },
+    });
+    assert.equal(echoed(r.doc).query.who, '{{who}}');
+    const none = await send(`GET ${base}/echo?from=click`, { args: ['--selection-only'] });
+    assert.equal(none.code, 2);
+  });
+
+  it('a clicked request that cannot be read is an error, not another request', async () => {
+    const file = join(work, 'other.http');
+    writeFileSync(file, `GET ${base}/echo?from=file\n`);
+    const r = await send('not a request', { env: { ZED_FILE: file, ZED_ROW: '1', ZED_SELECTED_TEXT: `GET ${base}/echo?from=selection` } });
+    assert.equal(r.code, 2);
+    assert.match(r.doc, /the clicked request could not be read/);
   });
 });

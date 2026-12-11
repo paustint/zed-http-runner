@@ -41,6 +41,7 @@ function compare(report) {
     assert.equal(captured.count, 1, `${report.file} row ${r.row}: captured text holds one request`);
     assert.equal(captured.block.kind, block.kind);
     if (block.kind === 'request') {
+      assert.deepEqual(block.problems, [], `${report.file} row ${r.row}: the CLI refuses what the grammar accepts`);
       for (const key of ['method', 'url', 'version', 'body']) {
         assert.deepEqual(captured.block[key], block[key], `${report.file} row ${r.row}: ${key}`);
       }
@@ -95,6 +96,13 @@ const PIECES = [
   'GET http://x/t\nX-A: 1\nhttp:x\n',
   'GET http://x/u\nhttps:/x/y\n',
   'POST http://x/v\nContent-Type: text/plain\nHTTP/2 is the body\n',
+  "curl http://x/w `a'b`\n",
+  'curl "$(a"b)" http://x/y\n',
+  "curl http://x/z ${a'b\n",
+  "curl $'\\c' http://x/aa\n",
+  'curl http://x/ab\\\n#frag \\\n  -H a\n',
+  'GET http://x/ac # note\n',
+  'GET http://x/ad\u00a0e\n',
 ];
 
 function generated(count, seed = 1) {

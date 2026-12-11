@@ -133,9 +133,9 @@ describe('the gutter task, end to end', () => {
   });
 
   it('the response language shares the request language highlighting, without runnables or tasks', () => {
-    for (const f of ['highlights.scm', 'injections.scm']) {
-      assert.equal(readFileSync(join(RESPONSE_LANG, f), 'utf8'), readFileSync(join(LANG, f), 'utf8'), f);
-    }
+    assert.equal(readFileSync(join(RESPONSE_LANG, 'highlights.scm'), 'utf8'), readFileSync(join(LANG, 'highlights.scm'), 'utf8'));
+    const injections = readFileSync(join(RESPONSE_LANG, 'injections.scm'), 'utf8');
+    assert.deepEqual([...injections.matchAll(/injection\.language "([^"]+)"/g)].map((m) => m[1]), ['json'], 'JSON only');
     assert.ok(!existsSync(join(RESPONSE_LANG, 'runnables.scm')));
     assert.ok(!existsSync(join(RESPONSE_LANG, 'tasks.json')));
   });
