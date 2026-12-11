@@ -366,7 +366,7 @@ npm, git, curl, a C compiler, Rust, and cmake; it downloads wasi-sdk 34.
 
 1. `tree-sitter generate --abi 14` reproduces the committed `grammar/src`
    exactly.
-2. `tree-sitter test`: 45 corpus cases (Chrome and Firefox curl output,
+2. `tree-sitter test`: 44 corpus cases (Chrome and Firefox curl output,
    `$'…'`, continuations, operators, plain requests and bodies, separators,
    variables, CRLF, missing final newline, response documents). None
    contains an ERROR node.
