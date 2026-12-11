@@ -32,18 +32,27 @@ const RE = {
 };
 
 /**
+ * `curl ` or `curl\⏎` starts a curl command; `curl\` on the last line (no
+ * newline after the backslash) does not, as in the grammar.
+ */
+function isCurlStart(lines, n) {
+  if (!RE.curl.test(lines[n])) return false;
+  return !(n === lines.length - 1 && /^[ \t]*curl\\$/.test(lines[n]));
+}
+
+/**
  * True if a line would start a new block at the top level of a file. On the
  * line right after a request's blank line, such a line means "no body"; a
  * body that has started runs on to the next `###`.
  */
-function startsBlock(line) {
+function startsBlock(line, lines, n) {
   return (
     RE.status.test(line) ||
     RE.separator.test(line) ||
     RE.comment.test(line) ||
     RE.variable.test(line) ||
     /^[ \t]*@/.test(line) ||
-    RE.curl.test(line) ||
+    (lines ? isCurlStart(lines, n) : RE.curl.test(line)) ||
     RE.methodStart.test(line) ||
     RE.bareUrlStart.test(line)
   );
@@ -125,8 +134,7 @@ export function parseDocument(text) {
       n++;
       continue;
     }
-    // `curl\` needs a newline after the backslash, as in the grammar.
-    if (RE.curl.test(line) && !(n === lines.length - 1 && /\\$/.test(line) && !/[ \t]/.test(line.trim().slice(4)))) {
+    if (isCurlStart(lines, n)) {
       // The command ends at the first newline that is not escaped or quoted.
       const { end } = scanCommand(text, offsets[n]);
       const endLine = Math.max(n, lineAt(offsets, end));
@@ -194,7 +202,7 @@ function parseRequest(lines, start) {
     }
     // Checked before headers: "https://x" would otherwise read as a header
     // named "https" (the grammar's tokens for these outrank a header name).
-    if (startsBlock(line)) {
+    if (startsBlock(line, lines, n)) {
       // The next block starts on the very next line.
       return finish(null);
     }
@@ -217,7 +225,7 @@ function parseRequest(lines, start) {
   // Blank line(s): a body follows unless the next non-blank line starts a block.
   let next = n;
   while (next < lines.length && RE.blank.test(lines[next])) next++;
-  if (next >= lines.length || startsBlock(lines[next])) return finish(null);
+  if (next >= lines.length || startsBlock(lines[next], lines, next)) return finish(null);
   return readBody(next);
 
   function readBody(from) {

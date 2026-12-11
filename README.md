@@ -241,8 +241,9 @@ shell):
   JSON language's own runnable query too, but its tasks only apply to
   `package.json`/`composer.json` files. If that ever changes, delete
   `languages/http-response/injections.scm`.
-- A pasted `~` is sent as written; it is expanded to your home directory
-  only when `ZED_HTTP_ALLOW_FILE_READS=1` (where `-d @~/file` needs it).
+- A pasted `~` is sent as written. Only with `ZED_HTTP_ALLOW_FILE_READS=1`
+  does a `~` at the start of a word expand to your home directory, as in a
+  shell (`--cacert ~/ca.pem`, `-T ~/file`; like bash, not `-d @~/file`).
 - `{{variables}}` are substituted into the already-split words, so a variable
   value can never become shell syntax.
 - Request text reaches the CLI through an environment variable, never through
@@ -356,7 +357,7 @@ npm, git, curl, a C compiler, Rust, and cmake; it downloads wasi-sdk 34.
 
 1. `tree-sitter generate --abi 14` reproduces the committed `grammar/src`
    exactly.
-2. `tree-sitter test`: 41 corpus cases (Chrome and Firefox curl output,
+2. `tree-sitter test`: 42 corpus cases (Chrome and Firefox curl output,
    `$'…'`, continuations, operators, plain requests and bodies, separators,
    variables, CRLF, missing final newline, response documents). None
    contains an ERROR node.

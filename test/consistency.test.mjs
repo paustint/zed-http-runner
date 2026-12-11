@@ -101,7 +101,9 @@ const PIECES = [
   "curl http://x/z ${a'b\n",
   "curl $'\\c' http://x/aa\n",
   'curl http://x/ab\\\n#frag \\\n  -H a\n',
-  'GET http://x/ac # note\n',
+  'GET http://x/ac # note\nAccept: */*\n',
+  'POST http://x/ae HTTP/1.1 # create\nContent-Type: application/json\n\n{"a": 1}\n',
+  'curl -H\\\n#x \\\n  http://x/af\n',
   'GET http://x/ad\u00a0e\n',
 ];
 

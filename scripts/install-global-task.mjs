@@ -65,12 +65,33 @@ const OUTDATED_COMMANDS = ['"command": "\\"$HOME/.local/bin/zed-http\\" send",']
 
 export function addTask(text, taskJson) {
   if (text.includes(`"${LABEL}"`)) {
-    // Upgrade an entry written by an older version (which lacked --selection-only).
-    let upgraded = text;
-    for (const old of OUTDATED_COMMANDS) {
-      upgraded = upgraded.replace(old, `"command": ${JSON.stringify(TASK.command)},`);
+    // Upgrade an entry written by an older version (no --selection-only),
+    // touching only the object that holds our label: a copied
+    // "HTTP: send request" task has the same old command line.
+    const masked = mask(text);
+    const at = text.indexOf(`"${LABEL}"`);
+    let open = at;
+    for (let depth = 0; open >= 0; open--) {
+      if (masked[open] === '}') depth++;
+      else if (masked[open] === '{' && depth-- === 0) break;
     }
-    upgraded = upgraded.replace(/\n\s*"env": \{\n\s*"ZED_HTTP_SELECTION_PRESENT": "\$ZED_SELECTED_TEXT"\n\s*\},/, '');
+    let close = at;
+    for (let depth = 0; close < masked.length; close++) {
+      if (masked[close] === '{') depth++;
+      else if (masked[close] === '}' && depth-- === 0) break;
+    }
+    if (open < 0 || close >= masked.length) return { text, changed: false };
+    let entry = text.slice(open, close + 1);
+    for (const old of OUTDATED_COMMANDS) {
+      entry = entry.replace(old, `"command": ${JSON.stringify(TASK.command)},`);
+    }
+    // The old "env" (whole-selection copy): drop it, keeping the JSON valid
+    // whether it sat in the middle or at the end of the object.
+    const env = /"env":\s*\{[^{}]*"ZED_HTTP_SELECTION_PRESENT"[^{}]*\}/;
+    entry = env.test(entry.replace(/\n/g, ' '))
+      ? entry.replace(new RegExp(`\\n\\s*${env.source},`), '').replace(new RegExp(`,\\s*\\n\\s*${env.source}`), '')
+      : entry;
+    const upgraded = text.slice(0, open) + entry + text.slice(close + 1);
     return { text: upgraded, changed: upgraded !== text };
   }
   const masked = mask(text);

@@ -527,6 +527,14 @@ describe('global task installer', async () => {
     assert.equal(addTask(text, task).changed, false);
   });
 
+  it('never touches a copied "HTTP: send request" task', () => {
+    const both = '[\n  {\n    "label": "HTTP: send request",\n    "command": "\\"$HOME/.local/bin/zed-http\\" send",\n    "tags": ["http-request"]\n  },\n  {\n    "label": "HTTP: send selection",\n    "command": "\\"$HOME/.local/bin/zed-http\\" send",\n    "env": {\n      "ZED_HTTP_SELECTION_PRESENT": "$ZED_SELECTED_TEXT"\n    }\n  }\n]\n';
+    const tasks = parse(addTask(both, task).text);
+    assert.equal(tasks[0].command, '"$HOME/.local/bin/zed-http" send');
+    assert.equal(tasks[1].command, '"$HOME/.local/bin/zed-http" send --selection-only');
+    assert.equal(tasks[1].env, undefined);
+  });
+
   it('handles empty arrays, trailing commas and repeats', () => {
     assert.deepEqual(parse(addTask('[]', task).text).map((t) => t.label), [LABEL]);
     assert.deepEqual(parse(addTask('[\n  // nothing yet\n]\n', task).text).map((t) => t.label), [LABEL]);
